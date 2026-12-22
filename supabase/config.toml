@@ -5,7 +5,7 @@ major_version = 17
 
 [auth]
 enabled = true
-enable_signup = false
+enable_signup = true
 
 [auth.email]
 enable_signup = true
@@ -15,6 +15,10 @@ enable_confirmations = true
 [auth.email.template.invite]
 subject = "Your TrackSwift invitation"
 content_path = "./supabase/templates/invite.html"
+
+[auth.email.template.confirmation]
+subject = "Confirm your TrackSwift account"
+content_path = "./supabase/templates/confirmation.html"
 
 [auth.email.template.recovery]
 subject = "Reset your TrackSwift password"

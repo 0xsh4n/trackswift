@@ -10,6 +10,7 @@ import 'cloud/cloud_api.dart';
 import 'cloud/cloud_home.dart';
 import 'ui/brand_mark.dart';
 import 'ui/forms.dart';
+import 'ui/organization_form.dart';
 import 'local_main.dart' as local;
 
 const projectUrl = String.fromEnvironment('SUPABASE_URL');
@@ -99,7 +100,7 @@ class _TrackSwiftCloudState extends State<TrackSwiftCloud> {
   StreamSubscription<AuthState>? authSub;
   StreamSubscription<Uri>? linkSub;
   Map<String, dynamic>? member;
-  bool loading = true, passwordSetup = false, busy = false;
+  bool loading = true, passwordSetup = false, inviteSetup = false, busy = false;
   String? error, lastLink;
   @override
   void initState() {
@@ -124,22 +125,28 @@ class _TrackSwiftCloudState extends State<TrackSwiftCloud> {
   Future<void> handleLink(Uri uri) async {
     if (uri.scheme != 'trackswift' ||
         uri.host != 'auth' ||
-        !['/accept', '/recover'].contains(uri.path))
+        !['/accept', '/recover', '/confirm'].contains(uri.path))
       return;
     final token = uri.queryParameters['token_hash'];
     if (token == null || lastLink == token) return;
     lastLink = token;
     if (mounted)
       setState(() {
-        passwordSetup = true;
+        passwordSetup = uri.path != '/confirm';
+        inviteSetup = uri.path == '/accept';
         busy = true;
         error = null;
       });
     try {
       await client.auth.verifyOTP(
         tokenHash: token,
-        type: uri.path == '/recover' ? OtpType.recovery : OtpType.invite,
+        type: uri.path == '/recover'
+            ? OtpType.recovery
+            : uri.path == '/confirm'
+            ? OtpType.signup
+            : OtpType.invite,
       );
+      if (uri.path == '/confirm') await refresh();
     } catch (_) {
       if (mounted)
         setState(() {
@@ -182,6 +189,8 @@ class _TrackSwiftCloudState extends State<TrackSwiftCloud> {
         const FieldSpec('password', 'Password', password: true),
         if (passwordSetup)
           const FieldSpec('confirm', 'Confirm password', password: true),
+        if (passwordSetup && inviteSetup)
+          const FieldSpec('username', 'Your username'),
       ],
     );
     if (f == null || !mounted) return;
@@ -192,6 +201,14 @@ class _TrackSwiftCloudState extends State<TrackSwiftCloud> {
       );
       return;
     }
+    if (inviteSetup &&
+        !RegExp(r'^[a-z0-9_]{3,32}$').hasMatch(f['username']!.toLowerCase())) {
+      setState(
+        () => error =
+            'Use 3–32 letters, numbers or underscores for your username.',
+      );
+      return;
+    }
     setState(() {
       busy = true;
       error = null;
@@ -199,7 +216,15 @@ class _TrackSwiftCloudState extends State<TrackSwiftCloud> {
     try {
       if (passwordSetup) {
         await client.auth.updateUser(UserAttributes(password: f['password']));
+        if (inviteSetup) {
+          await api.accept();
+          await client.rpc<dynamic>(
+            'set_username',
+            params: {'uname': f['username']!.toLowerCase()},
+          );
+        }
         passwordSetup = false;
+        inviteSetup = false;
       } else {
         await client.auth.signInWithPassword(
           email: f['email']!,
@@ -207,6 +232,13 @@ class _TrackSwiftCloudState extends State<TrackSwiftCloud> {
         );
       }
       await refresh();
+    } on PostgrestException catch (e) {
+      if (mounted)
+        setState(
+          () => error = e.code == '23505'
+              ? 'That username is already taken in this organization.'
+              : 'Could not finish workspace setup. Contact your owner.',
+        );
     } catch (_) {
       if (mounted)
         setState(
@@ -241,6 +273,114 @@ class _TrackSwiftCloudState extends State<TrackSwiftCloud> {
     } catch (_) {
       if (mounted)
         setState(() => error = 'Could not request a reset. Try again later.');
+    }
+  }
+
+  Future<Map<String, String>?> organizationForm({bool workspaceOnly = false}) {
+    final meta = client.auth.currentUser?.userMetadata ?? {};
+    return showDialog<Map<String, String>>(
+      context: context,
+      builder: (_) => OrganizationForm(
+        workspaceOnly: workspaceOnly,
+        initialName: workspaceOnly
+            ? meta['organization_name'] as String? ?? ''
+            : '',
+        initialHandle: workspaceOnly
+            ? meta['organization_handle'] as String? ?? ''
+            : '',
+        initialUsername: workspaceOnly ? meta['username'] as String? ?? '' : '',
+        suggest: (name) => client.rpc<String?>(
+          'suggest_organization_handle',
+          params: {'company_name': name},
+        ),
+        available: (handle) => client.rpc<bool>(
+          'organization_handle_available',
+          params: {'handle': handle},
+        ),
+      ),
+    );
+  }
+
+  Future<void> signup() async {
+    final f = await organizationForm();
+    if (f == null || !mounted) return;
+    final slug = f['slug']!.toLowerCase();
+    final username = f['username']!.toLowerCase();
+    if (!RegExp(r'^[a-z][a-z0-9_]{2,39}$').hasMatch(slug) ||
+        !RegExp(r'^[a-z0-9_]{3,32}$').hasMatch(username)) {
+      setState(
+        () => error = 'Use 3–40 lowercase letters, numbers or underscores for the organization handle, starting with a letter. Usernames need 3–32 letters, numbers or underscores.',
+      );
+      return;
+    }
+    if (f['password']!.length < 8 || f['password'] != f['confirm']) {
+      setState(
+        () => error = 'Use at least 8 characters and match both passwords.',
+      );
+      return;
+    }
+    setState(() {
+      busy = true;
+      error = null;
+    });
+    try {
+      final result = await client.auth.signUp(
+        email: f['email']!,
+        password: f['password']!,
+        data: {
+          'trackswift_owner_signup': true,
+          'organization_name': f['name'],
+          'organization_handle': slug,
+          'username': username,
+        },
+      );
+      if (result.session != null) {
+        await refresh();
+      } else if (mounted) {
+        setState(
+          () => error =
+              'Check your email to confirm your account, then open TrackSwift.',
+        );
+      }
+    } catch (_) {
+      if (mounted)
+        setState(
+          () => error = 'Could not create the account. Check your details or sign in if you already have one.',
+        );
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  Future<void> createWorkspace() async {
+    final f = await organizationForm(workspaceOnly: true);
+    if (f == null || !mounted) return;
+    setState(() {
+      busy = true;
+      error = null;
+    });
+    try {
+      await client.rpc<dynamic>(
+        'create_workspace',
+        params: {
+          'org_name': f['name'],
+          'org_slug': f['slug']!.toLowerCase(),
+          'uname': f['username']!.toLowerCase(),
+        },
+      );
+      await refresh();
+    } on PostgrestException catch (e) {
+      if (mounted)
+        setState(
+          () => error = e.code == '23505'
+              ? 'That company ID is already taken. Choose another.'
+              : 'Check the organization handle and username, then try again.',
+        );
+    } catch (_) {
+      if (mounted)
+        setState(() => error = 'Could not create the organization. Try again.');
+    } finally {
+      if (mounted) setState(() => busy = false);
     }
   }
 
@@ -284,9 +424,24 @@ class _TrackSwiftCloudState extends State<TrackSwiftCloud> {
                         ),
                       if (client.auth.currentSession != null &&
                           !passwordSetup) ...[
-                        const Text(
-                          'This account has no active workspace access.',
+                        Text(
+                          client
+                                      .auth
+                                      .currentUser
+                                      ?.userMetadata?['trackswift_owner_signup'] ==
+                                  true
+                              ? 'Finish setting up your organization.'
+                              : 'This account has no active workspace access.',
                         ),
+                        if (client
+                                .auth
+                                .currentUser
+                                ?.userMetadata?['trackswift_owner_signup'] ==
+                            true)
+                          FilledButton(
+                            onPressed: createWorkspace,
+                            child: const Text('Set up organization'),
+                          ),
                         TextButton(
                           onPressed: refresh,
                           child: const Text('Retry'),
@@ -302,6 +457,11 @@ class _TrackSwiftCloudState extends State<TrackSwiftCloud> {
                             passwordSetup ? 'Set password' : 'Sign in',
                           ),
                         ),
+                        if (!passwordSetup)
+                          OutlinedButton(
+                            onPressed: signup,
+                            child: const Text('Create organization'),
+                          ),
                         if (!passwordSetup)
                           const Padding(
                             padding: EdgeInsets.only(top: 12),

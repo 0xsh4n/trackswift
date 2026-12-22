@@ -17,14 +17,16 @@ Deno.serve(async (req: Request) => {
     const email = String(body.email ?? "").trim().toLowerCase();
     const role = String(body.role ?? "");
     const permissions = Array.isArray(body.permissions) ? body.permissions : [];
-    const { error: permissionError } = await userClient.rpc("prepare_invite", {
+    const { data: inviteId, error: permissionError } = await userClient.rpc("prepare_invite", {
       address: email, r: role, perms: permissions,
     });
     if (permissionError) return reply(403, { error: "Invitation not permitted or invalid" });
     const admin = createClient(url, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, {
       auth: { persistSession: false, autoRefreshToken: false },
     });
-    const { error } = await admin.auth.admin.inviteUserByEmail(email);
+    const { error } = await admin.auth.admin.inviteUserByEmail(email, {
+      data: { trackswift_invite_id: inviteId },
+    });
     if (error) return reply(409, { error: "Email could not be sent. Check SMTP or whether the account already exists." });
     return reply(200, { ok: true });
   } catch {

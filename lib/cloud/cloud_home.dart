@@ -3,6 +3,7 @@ import 'dart:convert';
 
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../data/money.dart';
 import '../data/reports.dart';
@@ -760,6 +761,25 @@ class _CloudHomeState extends State<CloudHome> {
           );
       }
     } else if (page == 'Settings') {
+      final companyId = (d['company'] as Map?)?['slug'] as String?;
+      if (companyId != null)
+        add(
+          ListTile(
+            title: const Text('Company ID'),
+            subtitle: Text('@' + companyId),
+            trailing: IconButton(
+              tooltip: 'Copy company ID',
+              icon: const Icon(Icons.copy),
+              onPressed: () async {
+                await Clipboard.setData(ClipboardData(text: companyId));
+                if (mounted)
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(content: Text('Company ID copied')),
+                  );
+              },
+            ),
+          ),
+        );
       add(
         action('Company settings', () => editCompany(d), icon: Icons.settings),
       );

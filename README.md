@@ -1,28 +1,24 @@
 # TrackSwift
 
-TrackSwift is a Flutter sales and expense workspace for Android. Each client gets a separate Supabase project. The app supports invite-only access, configurable permissions, a reusable item and bundle catalog, quantity-based sales, expenses, cash closing, reports and PDF/CSV sharing.
+TrackSwift is an Android sales and expense workspace for multiple organizations. Owners can create organizations, invite staff and assign permissions. Each organization has a catalog, sales, expenses, cash closing, reports and audit history.
 
-## Run locally
+## Setup
 
-See [Development guide](DEVELOPMENT.md) for Flutter and Android setup and [Cloud setup](CLOUD_SETUP.md) for creating a client workspace and running a configured build.
+See [Cloud setup](CLOUD_SETUP.md) for Supabase deployment, signup and email templates. See [Development guide](DEVELOPMENT.md) for Windows, Flutter and Android signing.
 
-The default build requires a Supabase project URL and publishable key. Without them it displays a configuration message. The previous offline ledger remains available with the LOCAL_MODE Dart define described in the development guide.
+The GitHub Actions workflow tests the app and database. Version tags beginning with v build signed APK and AAB artifacts once the signing secrets and Supabase variables are configured.
 
-## Delivery
+## Staff
 
-GitHub Actions checks Flutter and database tests and builds a debug APK. Version tags build signed Android APK and AAB artifacts after the production environment is configured. See [Cloud setup](CLOUD_SETUP.md) for signing, deployment and operational steps.
+1. Sign in with your email and password after accepting your invitation.
+2. Tap an item to add one or use plus and minus to adjust quantities.
+3. Check the total, select payment and save. Review Today or record expenses if permitted.
 
-Never commit service-role keys, database passwords, signing keys or client records.
+## Owners
 
-## Using the app
+1. Create an organization and confirm your email.
+2. Set the currency, time zone and day start in Settings.
+3. Add singles and bundles in Items, then invite staff from Team.
+4. Close the cash drawer in Close day. Review Reports and share PDF or CSV files.
 
-### Staff
-1. Open your invitation email and set your password in TrackSwift.
-2. Tap an item to add one, or use plus and minus to adjust quantities. Check the total, select payment and save.
-3. Review Today and record expenses if your owner granted access. A reason is required to void an entry.
-
-### Owners
-1. Set the company currency, time zone and day start in Settings.
-2. Add singles and bundles in Items. Each bundle has its own price and component quantities.
-3. Invite people in Team and choose their permissions. Suspend access there when needed.
-4. Count cash in Close day. Review reports and share PDF or CSV files. Use Audit to review changes.
+Keep signing keys, database passwords and service-role keys out of source control.
