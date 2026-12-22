@@ -1,0 +1,4 @@
+storeFile=C:/private/kitchen-ledger-release.jks
+storePassword=REPLACE_LOCALLY
+keyAlias=kitchen-ledger
+keyPassword=REPLACE_LOCALLY

@@ -1,0 +1,330 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:app_links/app_links.dart';
+// ignore: deprecated_member_use
+import 'package:flutter/material.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+
+import 'cloud/cloud_api.dart';
+import 'cloud/cloud_home.dart';
+import 'ui/brand_mark.dart';
+import 'ui/forms.dart';
+import 'local_main.dart' as local;
+
+const projectUrl = String.fromEnvironment('SUPABASE_URL');
+const publicKey = String.fromEnvironment('SUPABASE_PUBLISHABLE_KEY');
+
+bool validCloudConfig(String url, String key) {
+  final uri = Uri.tryParse(url);
+  if (uri == null ||
+      uri.scheme != 'https' ||
+      !RegExp(r'^[a-z0-9]+\.supabase\.co$').hasMatch(uri.host) ||
+      uri.path.isNotEmpty ||
+      uri.hasQuery ||
+      uri.hasFragment ||
+      key.startsWith('sb_secret_'))
+    return false;
+  if (key.startsWith('sb_publishable_')) return key.length > 20;
+  try {
+    final parts = key.split('.');
+    if (parts.length != 3) return false;
+    final payload = jsonDecode(
+      utf8.decode(base64Url.decode(base64Url.normalize(parts[1]))),
+    ) as Map;
+    return payload['role'] == 'anon';
+  } catch (_) {
+    return false;
+  }
+}
+
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  if (const bool.fromEnvironment('LOCAL_MODE')) {
+    await local.main();
+    return;
+  }
+  if (!validCloudConfig(projectUrl, publicKey)) {
+    runApp(
+      const MaterialApp(
+        home: Scaffold(
+          body: Center(
+            child: Padding(
+              padding: EdgeInsets.all(24),
+              child: Text(
+                'TrackSwift needs a client workspace configuration. Ask your administrator for the configured app build.',
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    return;
+  }
+  await Supabase.initialize(
+    url: projectUrl,
+    publishableKey: publicKey,
+    authOptions: const FlutterAuthClientOptions(
+      localStorage: SecureSessionStorage(),
+      detectSessionInUri: false,
+    ),
+  );
+  runApp(
+    MaterialApp(
+      title: 'TrackSwift',
+      theme: ThemeData(
+        colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xff176b58)),
+        useMaterial3: true,
+      ),
+      darkTheme: ThemeData(
+        colorScheme: ColorScheme.fromSeed(
+          seedColor: const Color(0xff176b58),
+          brightness: Brightness.dark,
+        ),
+      ),
+      home: const TrackSwiftCloud(),
+    ),
+  );
+}
+
+class TrackSwiftCloud extends StatefulWidget {
+  const TrackSwiftCloud({super.key});
+  @override
+  State<TrackSwiftCloud> createState() => _TrackSwiftCloudState();
+}
+
+class _TrackSwiftCloudState extends State<TrackSwiftCloud> {
+  final client = Supabase.instance.client;
+  late final api = CloudApi(client);
+  StreamSubscription<AuthState>? authSub;
+  StreamSubscription<Uri>? linkSub;
+  Map<String, dynamic>? member;
+  bool loading = true, passwordSetup = false, busy = false;
+  String? error, lastLink;
+  @override
+  void initState() {
+    super.initState();
+    authSub = client.auth.onAuthStateChange.listen(
+      (_) {
+        if (!passwordSetup) refresh();
+      },
+      onError: (Object _) {
+        if (mounted)
+          setState(() => error = 'Connection interrupted. Try again.');
+      },
+    );
+    final links = AppLinks();
+    linkSub = links.uriLinkStream.listen(handleLink, onError: (Object _) {});
+    links.getInitialLink().then((uri) {
+      if (uri != null) handleLink(uri);
+    });
+    refresh();
+  }
+
+  Future<void> handleLink(Uri uri) async {
+    if (uri.scheme != 'trackswift' ||
+        uri.host != 'auth' ||
+        !['/accept', '/recover'].contains(uri.path))
+      return;
+    final token = uri.queryParameters['token_hash'];
+    if (token == null || lastLink == token) return;
+    lastLink = token;
+    if (mounted)
+      setState(() {
+        passwordSetup = true;
+        busy = true;
+        error = null;
+      });
+    try {
+      await client.auth.verifyOTP(
+        tokenHash: token,
+        type: uri.path == '/recover' ? OtpType.recovery : OtpType.invite,
+      );
+    } catch (_) {
+      if (mounted)
+        setState(() {
+          passwordSetup = false;
+          error = 'This invitation is invalid or expired. Ask your owner for another invite.';
+        });
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  Future<void> refresh() async {
+    if (passwordSetup) return;
+    try {
+      Map<String, dynamic>? m;
+      if (client.auth.currentSession != null) {
+        await api.accept();
+        m = await api.membership();
+      }
+      if (mounted && !passwordSetup)
+        setState(() {
+          member = m;
+          loading = false;
+        });
+    } catch (_) {
+      if (mounted)
+        setState(() {
+          loading = false;
+          error = 'Could not reach your workspace. Check your connection.';
+        });
+    }
+  }
+
+  Future<void> login() async {
+    final f = await showFields(
+      context,
+      passwordSetup ? 'Set your password' : 'Sign in',
+      [
+        if (!passwordSetup) const FieldSpec('email', 'Email'),
+        const FieldSpec('password', 'Password', password: true),
+        if (passwordSetup)
+          const FieldSpec('confirm', 'Confirm password', password: true),
+      ],
+    );
+    if (f == null || !mounted) return;
+    if (f['password']!.length < 8 ||
+        (passwordSetup && f['password'] != f['confirm'])) {
+      setState(
+        () => error = 'Use at least 8 characters and match both passwords.',
+      );
+      return;
+    }
+    setState(() {
+      busy = true;
+      error = null;
+    });
+    try {
+      if (passwordSetup) {
+        await client.auth.updateUser(UserAttributes(password: f['password']));
+        passwordSetup = false;
+      } else {
+        await client.auth.signInWithPassword(
+          email: f['email']!,
+          password: f['password']!,
+        );
+      }
+      await refresh();
+    } catch (_) {
+      if (mounted)
+        setState(
+          () => error = 'Could not sign in. Check your details and connection.',
+        );
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  Future<void> logout() async {
+    await client.auth.signOut();
+    if (mounted)
+      setState(() {
+        member = null;
+        passwordSetup = false;
+        error = null;
+      });
+  }
+
+  Future<void> recover() async {
+    final f = await showFields(context, 'Reset password', [
+      const FieldSpec('email', 'Email'),
+    ]);
+    if (f == null) return;
+    try {
+      await client.auth.resetPasswordForEmail(f['email']!);
+      if (mounted)
+        setState(
+          () => error = 'If this account exists, a reset email has been sent.',
+        );
+    } catch (_) {
+      if (mounted)
+        setState(() => error = 'Could not request a reset. Try again later.');
+    }
+  }
+
+  @override
+  void dispose() {
+    authSub?.cancel();
+    linkSub?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => loading || busy
+      ? const Scaffold(body: Center(child: CircularProgressIndicator()))
+      : member != null && !passwordSetup
+      ? CloudHome(api: api, member: member!, onLogout: logout)
+      : Scaffold(
+          body: SafeArea(
+            child: Center(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.all(24),
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 420),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      const Align(
+                        alignment: Alignment.centerLeft,
+                        child: BrandMark(size: 72),
+                      ),
+                      const SizedBox(height: 20),
+                      Text(
+                        'TrackSwift',
+                        style: Theme.of(context).textTheme.headlineLarge,
+                      ),
+                      const Text('Your company workspace'),
+                      const SizedBox(height: 24),
+                      if (error != null)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 16),
+                          child: Text(error!),
+                        ),
+                      if (client.auth.currentSession != null &&
+                          !passwordSetup) ...[
+                        const Text(
+                          'This account has no active workspace access.',
+                        ),
+                        TextButton(
+                          onPressed: refresh,
+                          child: const Text('Retry'),
+                        ),
+                        OutlinedButton(
+                          onPressed: logout,
+                          child: const Text('Sign out'),
+                        ),
+                      ] else ...[
+                        FilledButton(
+                          onPressed: login,
+                          child: Text(
+                            passwordSetup ? 'Set password' : 'Sign in',
+                          ),
+                        ),
+                        if (!passwordSetup)
+                          const Padding(
+                            padding: EdgeInsets.only(top: 12),
+                            child: Text(
+                              'New here? Open the invitation email from your owner.',
+                            ),
+                          ),
+                        if (!passwordSetup)
+                          TextButton(
+                            onPressed: recover,
+                            child: const Text('Forgot password?'),
+                          ),
+                        if (passwordSetup)
+                          TextButton(
+                            onPressed: logout,
+                            child: const Text('Cancel'),
+                          ),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+}
