@@ -77,3 +77,18 @@ keytool -certreq -keystore C:\TrackSwiftKeys\trackswift.jks -alias trackswift -f
 ~~~
 
 Replace the path and alias with the actual values. Re-encode the same keystore to update the GitHub secret if needed. Keep the original signing key for updates to an installed app. Environment secrets named production take precedence over repository secrets with the same names.
+
+## Publishing an Android release
+
+Commit and push the workflow and app changes to main first. Then create and push a new version tag, for example
+
+~~~powershell
+git tag v2.1.0
+git push origin v2.1.0
+~~~
+
+The Android workflow runs its checks, builds the signed APK and AAB, and attaches both to the GitHub Release for the tag. Find them under the repository's Releases → Assets. The workflow also retains a downloadable Actions artifact for 14 days.
+
+To rebuild an existing tag, open Actions → Android → Run workflow on main and enter the existing tag in **release_tag**. This builds the code at that tag and replaces same-named release assets. Leaving the field empty runs checks only.
+
+Configure the `production` environment with `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY` as variables or secrets, plus the four Android signing secrets described above. If the environment requires approval, approve the release job before it can build.
