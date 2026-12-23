@@ -14,6 +14,15 @@ void main() {
     );
     expect(validCloudConfig(url, 'sb_secret_example1234567890'), isFalse);
     expect(validCloudConfig(url, ''), isFalse);
+    expect(validCloudConfig('http://10.0.2.2:54321', key), isFalse);
+    expect(
+      validCloudConfig('http://10.0.2.2:54321', key, allowLocal: true),
+      isTrue,
+    );
+    expect(
+      validCloudConfig('http://example.com:54321', key, allowLocal: true),
+      isFalse,
+    );
   });
 
   test('sale request IDs are random UUID version 4 values', () {

@@ -8,6 +8,15 @@ plugins {
 val signingFile = rootProject.file("key.properties")
 val signingProperties = Properties()
 if (signingFile.exists()) signingFile.inputStream().use { signingProperties.load(it) }
+val signingEnvironment = listOf(
+    "ANDROID_KEYSTORE_PATH", "ANDROID_STORE_PASSWORD", "ANDROID_KEY_ALIAS", "ANDROID_KEY_PASSWORD"
+).associateWith { System.getenv(it) }
+val useEnvironmentSigning = signingEnvironment.values.any { it != null }
+if (useEnvironmentSigning) {
+    require(signingEnvironment.values.all { !it.isNullOrEmpty() }) {
+        "Android signing environment is incomplete"
+    }
+}
 
 android {
     namespace = "in.restaurants.kitchenledger"
@@ -25,12 +34,15 @@ android {
         versionName = flutter.versionName
     }
     signingConfigs {
-        if (signingFile.exists()) {
+        if (useEnvironmentSigning || signingFile.exists()) {
             create("release") {
-                storeFile = rootProject.file(signingProperties.getProperty("storeFile"))
-                storePassword = signingProperties.getProperty("storePassword")
-                keyAlias = signingProperties.getProperty("keyAlias")
-                keyPassword = signingProperties.getProperty("keyPassword")
+                storeFile = rootProject.file(
+                    if (useEnvironmentSigning) signingEnvironment.getValue("ANDROID_KEYSTORE_PATH")!!
+                    else signingProperties.getProperty("storeFile")
+                )
+                storePassword = if (useEnvironmentSigning) signingEnvironment["ANDROID_STORE_PASSWORD"] else signingProperties.getProperty("storePassword")
+                keyAlias = if (useEnvironmentSigning) signingEnvironment["ANDROID_KEY_ALIAS"] else signingProperties.getProperty("keyAlias")
+                keyPassword = if (useEnvironmentSigning) signingEnvironment["ANDROID_KEY_PASSWORD"] else signingProperties.getProperty("keyPassword")
             }
         }
     }
@@ -39,7 +51,7 @@ android {
             isDebuggable = false
             isMinifyEnabled = true
             isShrinkResources = true
-            if (signingFile.exists()) signingConfig = signingConfigs.getByName("release")
+            if (useEnvironmentSigning || signingFile.exists()) signingConfig = signingConfigs.getByName("release")
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
     }

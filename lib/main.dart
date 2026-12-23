@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:app_links/app_links.dart';
+import 'package:flutter/foundation.dart' show kDebugMode;
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -16,11 +17,18 @@ import 'local_main.dart' as local;
 const projectUrl = String.fromEnvironment('SUPABASE_URL');
 const publicKey = String.fromEnvironment('SUPABASE_PUBLISHABLE_KEY');
 
-bool validCloudConfig(String url, String key) {
+bool validCloudConfig(String url, String key, {bool allowLocal = false}) {
   final uri = Uri.tryParse(url);
+  final local =
+      uri != null &&
+      allowLocal &&
+      uri.scheme == 'http' &&
+      const {'localhost', '127.0.0.1', '10.0.2.2'}.contains(uri.host) &&
+      uri.port == 54321;
   if (uri == null ||
-      uri.scheme != 'https' ||
-      !RegExp(r'^[a-z0-9]+\.supabase\.co$').hasMatch(uri.host) ||
+      (!local &&
+          (uri.scheme != 'https' ||
+              !RegExp(r'^[a-z0-9]+\.supabase\.co$').hasMatch(uri.host))) ||
       uri.path.isNotEmpty ||
       uri.hasQuery ||
       uri.hasFragment ||
@@ -45,7 +53,12 @@ Future<void> main() async {
     await local.main();
     return;
   }
-  if (!validCloudConfig(projectUrl, publicKey)) {
+  if (!validCloudConfig(
+    projectUrl,
+    publicKey,
+    allowLocal:
+        kDebugMode && const bool.fromEnvironment('ALLOW_LOCAL_SUPABASE'),
+  )) {
     runApp(
       const MaterialApp(
         home: Scaffold(

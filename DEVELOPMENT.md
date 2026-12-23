@@ -59,3 +59,21 @@ flutter run --dart-define=LOCAL_MODE=true
 ~~~
 
 The original offline ledger keeps its records and PINs on the device. Cloud mode does not automatically import them.
+
+## GitHub signing troubleshooting
+
+The release workflow validates the keystore and private-key password before installing Flutter. Set these GitHub Actions secrets from the same keystore.
+
+- ANDROID_KEYSTORE_BASE64 contains the Base64 of the original keystore.
+- ANDROID_STORE_PASSWORD opens the keystore.
+- ANDROID_KEY_ALIAS is the alias of its private-key entry.
+- ANDROID_KEY_PASSWORD unlocks that private key. For most PKCS12 keystores it matches the store password.
+
+To check the original key locally, run keytool interactively and enter passwords when prompted.
+
+~~~powershell
+keytool -list -keystore C:\TrackSwiftKeys\trackswift.jks
+keytool -certreq -keystore C:\TrackSwiftKeys\trackswift.jks -alias trackswift -file "$env:TEMP\trackswift-check.csr"
+~~~
+
+Replace the path and alias with the actual values. Re-encode the same keystore to update the GitHub secret if needed. Keep the original signing key for updates to an installed app. Environment secrets named production take precedence over repository secrets with the same names.
