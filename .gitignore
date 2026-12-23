@@ -51,6 +51,7 @@ app.*.map.json
 android/key.properties
 *.jks
 *.keystore
+*.dpapi
 # Private Dart symbols
 symbols/
 
