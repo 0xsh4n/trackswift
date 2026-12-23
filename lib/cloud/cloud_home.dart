@@ -10,6 +10,7 @@ import '../data/reports.dart';
 import '../data/transfer.dart';
 import '../ui/brand_mark.dart';
 import '../ui/forms.dart';
+import '../ui/track_surfaces.dart';
 import 'cloud_api.dart';
 
 class CloudHome extends StatefulWidget {
@@ -577,13 +578,28 @@ class _CloudHomeState extends State<CloudHome> {
               : a['name'].toString().compareTo(b['name'].toString());
         });
       if (items.isEmpty)
-        add(const Text('Add items in your catalog to start selling.'));
+        add(
+          TrackEmptyState(
+            title: 'No active items',
+            description: 'Add an item to your catalog before recording a sale.',
+            action: can('manage_catalog')
+                ? FilledButton(
+                    onPressed: () => navigate('Items'),
+                    child: const Text('Open items'),
+                  )
+                : null,
+          ),
+        );
       for (final i in items) {
         final id = i['id'] as String;
         final qty = cart[id] ?? 0;
         add(
-          Card(
+          TrackListRow(
             child: ListTile(
+              selected: qty > 0,
+              selectedTileColor: Theme.of(context)
+                  .colorScheme
+                  .surfaceContainerLow,
               onTap: pendingRequest != null || qty >= 999
                   ? null
                   : () => setState(() => cart[id] = qty + 1),
@@ -598,6 +614,7 @@ class _CloudHomeState extends State<CloudHome> {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   IconButton(
+                    tooltip: 'Remove one',
                     onPressed: pendingRequest != null || qty == 0
                         ? null
                         : () => setState(() => cart[id] = qty - 1),
@@ -605,6 +622,7 @@ class _CloudHomeState extends State<CloudHome> {
                   ),
                   Text(qty.toString()),
                   IconButton(
+                    tooltip: 'Add one',
                     onPressed: pendingRequest != null || qty >= 999
                         ? null
                         : () => setState(() => cart[id] = qty + 1),
@@ -620,7 +638,7 @@ class _CloudHomeState extends State<CloudHome> {
       add(action('Add item or bundle', () => editItem(null, catalog)));
       for (final i in catalog) {
         add(
-          Card(
+          TrackListRow(
             child: ListTile(
               title: Text(i['name'] as String),
               subtitle: Text(
@@ -630,6 +648,7 @@ class _CloudHomeState extends State<CloudHome> {
                     (i['active'] == true ? '' : ' · Inactive'),
               ),
               trailing: IconButton(
+                tooltip: 'Edit item',
                 icon: const Icon(Icons.edit),
                 onPressed: busy ? null : () => run(() => editItem(i, catalog)),
               ),
@@ -666,23 +685,10 @@ class _CloudHomeState extends State<CloudHome> {
       add(Text(d['from'].toString() + ' to ' + d['to'].toString()));
       add(const Text('Cash basis'));
       add(
-        ListTile(
-          title: const Text('Sales'),
-          trailing: Text(money(r['sales'] as int, d)),
-        ),
-      );
-      add(
-        ListTile(
-          title: const Text('Expenses'),
-          trailing: Text(money(r['expenses'] as int, d)),
-        ),
-      );
-      add(
-        ListTile(
-          title: const Text('Profit'),
-          trailing: Text(
-            money((r['sales'] as int) - (r['expenses'] as int), d),
-          ),
+        TrackReportSummary(
+          sales: money(r['sales'] as int, d),
+          expenses: money(r['expenses'] as int, d),
+          profit: money((r['sales'] as int) - (r['expenses'] as int), d),
         ),
       );
       for (final x in r['payments'] as List) {
@@ -798,21 +804,24 @@ class _CloudHomeState extends State<CloudHome> {
     return ListView(padding: const EdgeInsets.all(16), children: children);
   }
 
-  Widget recordTile(String kind, Map<String, dynamic> r, String label) => Card(
-    child: ListTile(
-      title: Text(label),
-      subtitle: Text(r['void_at'] == null ? r['payment'].toString() : 'Voided'),
-      trailing: r['void_at'] == null
-          ? IconButton(
-              tooltip: 'Void',
-              icon: const Icon(Icons.block),
-              onPressed: busy
-                  ? null
-                  : () => run(() => voidEntry(kind, r['id'] as String)),
-            )
-          : null,
-    ),
-  );
+  Widget recordTile(String kind, Map<String, dynamic> r, String label) =>
+      TrackListRow(
+        child: ListTile(
+          title: Text(label),
+          subtitle: Text(
+            r['void_at'] == null ? r['payment'].toString() : 'Voided',
+          ),
+          trailing: r['void_at'] == null
+              ? IconButton(
+                  tooltip: 'Void',
+                  icon: const Icon(Icons.block),
+                  onPressed: busy
+                      ? null
+                      : () => run(() => voidEntry(kind, r['id'] as String)),
+                )
+              : null,
+        ),
+      );
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(
@@ -925,55 +934,80 @@ class _CloudHomeState extends State<CloudHome> {
                   for (final i in rows(d, 'catalog'))
                     total += (i['price'] as int) * (cart[i['id']] ?? 0);
                 }
-                return Padding(
-                  padding: const EdgeInsets.all(12),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        money(total, d),
-                        style: Theme.of(context).textTheme.headlineSmall,
-                      ),
-                      SegmentedButton<String>(
-                        segments: const [
-                          ButtonSegment(value: 'Cash', label: Text('Cash')),
-                          ButtonSegment(value: 'Card', label: Text('Card')),
-                          ButtonSegment(value: 'Other', label: Text('Other')),
-                        ],
-                        selected: {payment},
-                        onSelectionChanged: pendingRequest != null
-                            ? null
-                            : (v) => setState(() => payment = v.first),
-                      ),
-                      SizedBox(
-                        width: double.infinity,
-                        child: FilledButton(
-                          onPressed: busy ? null : () => run(saveSale),
-                          child: Text(
-                            pendingRequest == null ? 'Save sale' : 'Retry sale',
+                final colors = Theme.of(context).colorScheme;
+                return DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: colors.surfaceContainerLow,
+                    border: Border(
+                      top: BorderSide(color: colors.outlineVariant),
+                    ),
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                'Sale total',
+                                style: Theme.of(context).textTheme.titleMedium,
+                              ),
+                            ),
+                            Flexible(
+                              child: Text(
+                                money(total, d),
+                                textAlign: TextAlign.end,
+                                style: Theme.of(context).textTheme.headlineSmall
+                                    ?.copyWith(color: colors.primary),
+                              ),
+                            ),
+                          ],
+                        ),
+                        SegmentedButton<String>(
+                          segments: const [
+                            ButtonSegment(value: 'Cash', label: Text('Cash')),
+                            ButtonSegment(value: 'Card', label: Text('Card')),
+                            ButtonSegment(value: 'Other', label: Text('Other')),
+                          ],
+                          selected: {payment},
+                          onSelectionChanged: pendingRequest != null
+                              ? null
+                              : (v) => setState(() => payment = v.first),
+                        ),
+                        SizedBox(
+                          width: double.infinity,
+                          child: FilledButton(
+                            onPressed: busy ? null : () => run(saveSale),
+                            child: Text(
+                              pendingRequest == null
+                                  ? 'Save sale'
+                                  : 'Retry sale',
+                            ),
                           ),
                         ),
-                      ),
-                      if (pendingRequest != null && !busy)
-                        TextButton(
-                          onPressed: () async {
-                            if (await confirmAction(
-                              context,
-                              'Discard pending sale',
-                              'Check Today first. The server may have saved this sale.',
-                            )) {
-                              await api.clearPending();
-                              if (mounted)
-                                setState(() {
-                                  cart.clear();
-                                  pendingPrices.clear();
-                                  pendingRequest = null;
-                                });
-                            }
-                          },
-                          child: const Text('Discard after checking Today'),
-                        ),
-                    ],
+                        if (pendingRequest != null && !busy)
+                          TextButton(
+                            onPressed: () async {
+                              if (await confirmAction(
+                                context,
+                                'Discard pending sale',
+                                'Check Today first. The server may have saved this sale.',
+                              )) {
+                                await api.clearPending();
+                                if (mounted)
+                                  setState(() {
+                                    cart.clear();
+                                    pendingPrices.clear();
+                                    pendingRequest = null;
+                                  });
+                              }
+                            },
+                            child: const Text('Discard after checking Today'),
+                          ),
+                      ],
+                    ),
                   ),
                 );
               },

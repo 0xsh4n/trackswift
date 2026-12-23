@@ -11,6 +11,7 @@ import 'data/ledger.dart';
 import 'ui/ledger_page.dart';
 import 'ui/app_text.dart';
 import 'ui/lock_screen.dart';
+import 'ui/track_theme.dart';
 
 final lockProvider = Provider<LockController>(
   (ref) => throw StateError('Lock not initialized'),
@@ -52,23 +53,7 @@ Future<void> main() async {
 }
 
 ThemeData kitchenTheme(Brightness brightness) {
-  final colors = ColorScheme.fromSeed(
-    seedColor: const Color(0xff176b58),
-    brightness: brightness,
-  );
-  return ThemeData(
-    useMaterial3: true,
-    colorScheme: colors,
-    filledButtonTheme: FilledButtonThemeData(
-      style: FilledButton.styleFrom(minimumSize: const Size(48, 56)),
-    ),
-    textButtonTheme: TextButtonThemeData(
-      style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
-    ),
-    outlinedButtonTheme: OutlinedButtonThemeData(
-      style: OutlinedButton.styleFrom(minimumSize: const Size(48, 48)),
-    ),
-  );
+  return buildTrackTheme(brightness);
 }
 
 class KitchenApp extends ConsumerStatefulWidget {

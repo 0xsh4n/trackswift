@@ -13,6 +13,7 @@ import 'ui/brand_mark.dart';
 import 'ui/auth_screen.dart';
 import 'ui/forms.dart';
 import 'ui/organization_form.dart';
+import 'ui/track_theme.dart';
 import 'local_main.dart' as local;
 
 const projectUrl = String.fromEnvironment('SUPABASE_URL');
@@ -49,25 +50,7 @@ bool validCloudConfig(String url, String key, {bool allowLocal = false}) {
 }
 
 ThemeData trackSwiftTheme(Brightness brightness) {
-  final colors = ColorScheme.fromSeed(
-    seedColor: const Color(0xff176b58),
-    brightness: brightness,
-  );
-  return ThemeData(
-    colorScheme: colors,
-    useMaterial3: true,
-    inputDecorationTheme: InputDecorationTheme(
-      filled: true,
-      fillColor: colors.surfaceContainerLow,
-      border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
-    ),
-    filledButtonTheme: FilledButtonThemeData(
-      style: FilledButton.styleFrom(
-        minimumSize: const Size(0, 52),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-      ),
-    ),
-  );
+  return buildTrackTheme(brightness);
 }
 
 Future<void> main() async {

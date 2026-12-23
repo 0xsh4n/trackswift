@@ -142,8 +142,8 @@ class _OrganizationFormState extends State<OrganizationForm> {
                       'Set up your organization',
                       style: Theme.of(context).textTheme.headlineMedium
                           ?.copyWith(
-                            fontWeight: FontWeight.w800,
-                            letterSpacing: -1,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: -0.8,
                           ),
                     ),
                     const SizedBox(height: 8),
@@ -185,7 +185,7 @@ class _OrganizationFormState extends State<OrganizationForm> {
                             manual = false;
                             nameChanged(name.text);
                           },
-                          icon: const Icon(Icons.auto_awesome),
+                          icon: const Icon(Icons.refresh),
                         ),
                       ),
                       validator: (v) =>

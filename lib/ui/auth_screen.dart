@@ -74,11 +74,10 @@ class _AuthScreenState extends State<AuthScreen> {
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
-    final dark = colors.brightness == Brightness.dark;
     final checking = view == AuthView.checkEmail;
     final signingUp = view == AuthView.signUp;
     return Scaffold(
-      backgroundColor: dark ? colors.surface : const Color(0xfff3f6f3),
+      backgroundColor: colors.surface,
       body: SafeArea(
         child: Center(
           child: SingleChildScrollView(
@@ -101,39 +100,33 @@ class _AuthScreenState extends State<AuthScreen> {
                       ),
                     ],
                   ),
-                  const SizedBox(height: 32),
-                  Container(
-                    padding: const EdgeInsets.all(24),
-                    decoration: BoxDecoration(
-                      color: colors.surface,
-                      borderRadius: BorderRadius.circular(24),
-                      border: Border.all(color: colors.outlineVariant),
+                  const SizedBox(height: 24),
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: Container(
+                      width: 40,
+                      height: 3,
+                      color: colors.primary,
                     ),
+                  ),
+                  const SizedBox(height: 32),
+                  Padding(
+                    padding: EdgeInsets.zero,
                     child: Form(
                       key: form,
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                          Icon(
-                            checking
-                                ? Icons.mark_email_read_outlined
-                                : signingUp
-                                ? Icons.person_add_alt_1_outlined
-                                : Icons.lock_open_rounded,
-                            color: colors.primary,
-                            size: 30,
-                          ),
-                          const SizedBox(height: 16),
                           Text(
                             checking
                                 ? 'Check your inbox'
                                 : signingUp
                                 ? 'Create your account'
-                                : 'Welcome back',
+                                : 'Sign in',
                             style: Theme.of(context).textTheme.headlineMedium
                                 ?.copyWith(
-                                  fontWeight: FontWeight.w800,
-                                  letterSpacing: -1,
+                                  fontWeight: FontWeight.w700,
+                                  letterSpacing: -0.8,
                                 ),
                           ),
                           const SizedBox(height: 8),
@@ -263,7 +256,7 @@ class _AuthScreenState extends State<AuthScreen> {
                             const SizedBox(height: 12),
                             Text(
                               widget.error!,
-                              style: TextStyle(color: colors.primary),
+                              style: TextStyle(color: colors.error),
                             ),
                           ],
                           if (widget.busy) ...[
