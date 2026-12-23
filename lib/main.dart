@@ -136,7 +136,7 @@ class _TrackSwiftCloudState extends State<TrackSwiftCloud> {
       case 'invalid_credentials':
         return 'Email or password is incorrect.';
       case 'email_not_confirmed':
-        return 'Confirm your email first. You can enter the email code here.';
+        return 'Confirm your email using the link in your inbox first.';
       case 'over_email_send_rate_limit':
       case 'over_request_rate_limit':
         return 'Too many attempts. Wait a little before trying again.';
@@ -155,6 +155,14 @@ class _TrackSwiftCloudState extends State<TrackSwiftCloud> {
       case 'otp_expired':
         return 'This code has expired. Request a new email.';
       default:
+        final status = int.tryParse(e.statusCode ?? '');
+        if (status != null && status >= 500) {
+          final message = e.message.toLowerCase();
+          if (message.contains('email')) {
+            return 'We could not send your email. Try again later or contact your administrator.';
+          }
+          return 'The sign-in service encountered an error. Try again later.';
+        }
         if (e is AuthRetryableFetchException) {
           return 'Could not reach the sign-in service. Check your connection.';
         }

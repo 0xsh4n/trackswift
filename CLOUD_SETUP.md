@@ -18,6 +18,14 @@ The migration preserves the original company's data and assigns it a generated l
 
 In the Supabase dashboard, enable new user signups and email confirmation. Keep email/password authentication enabled. Configure custom SMTP for production email delivery.
 
+### Email delivery troubleshooting
+
+Resend's `onboarding@resend.dev` sender only delivers to the Resend account email. A different signup address can produce a Supabase HTTP 500 with an SMTP 550 rejection in Auth logs. For production, verify a domain in Resend and set the sender to an address on that domain in Supabase SMTP settings.
+
+For limited testing without a domain, use the Resend account email as the signup address. Alternatively, a Gmail account with an app password can be used as a temporary SMTP sender if Google permits app passwords for that account. Use `smtp.gmail.com`, port `465`, the full Gmail address as both username and sender, and the Google app password as the SMTP password. Store the password only in the dashboard. Gmail has sending limits and is unsuitable for production transactional email.
+
+Supabase supports the Mumbai region (`ap-south-1`). A project's region cannot be changed in place. Moving requires a new project and migration. Region changes and proxies do not resolve SMTP sender restrictions.
+
 Under Authentication → URL Configuration, add `trackswift://auth/confirm` to the redirect allow list. The Android app uses PKCE, so open the signup link on the device that started signup. If the session cannot be restored after email verification, sign in with the account password.
 
 Under Authentication email templates, set the subjects and paste the corresponding HTML files from this repository.
