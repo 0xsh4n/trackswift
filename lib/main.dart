@@ -10,6 +10,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'cloud/cloud_api.dart';
 import 'cloud/cloud_home.dart';
 import 'ui/brand_mark.dart';
+import 'ui/auth_screen.dart';
 import 'ui/forms.dart';
 import 'ui/organization_form.dart';
 import 'local_main.dart' as local;
@@ -45,6 +46,28 @@ bool validCloudConfig(String url, String key, {bool allowLocal = false}) {
   } catch (_) {
     return false;
   }
+}
+
+ThemeData trackSwiftTheme(Brightness brightness) {
+  final colors = ColorScheme.fromSeed(
+    seedColor: const Color(0xff176b58),
+    brightness: brightness,
+  );
+  return ThemeData(
+    colorScheme: colors,
+    useMaterial3: true,
+    inputDecorationTheme: InputDecorationTheme(
+      filled: true,
+      fillColor: colors.surfaceContainerLow,
+      border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
+    ),
+    filledButtonTheme: FilledButtonThemeData(
+      style: FilledButton.styleFrom(
+        minimumSize: const Size(0, 52),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+      ),
+    ),
+  );
 }
 
 Future<void> main() async {
@@ -86,16 +109,8 @@ Future<void> main() async {
   runApp(
     MaterialApp(
       title: 'TrackSwift',
-      theme: ThemeData(
-        colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xff176b58)),
-        useMaterial3: true,
-      ),
-      darkTheme: ThemeData(
-        colorScheme: ColorScheme.fromSeed(
-          seedColor: const Color(0xff176b58),
-          brightness: Brightness.dark,
-        ),
-      ),
+      theme: trackSwiftTheme(Brightness.light),
+      darkTheme: trackSwiftTheme(Brightness.dark),
       home: const TrackSwiftCloud(),
     ),
   );
@@ -173,8 +188,19 @@ class _TrackSwiftCloudState extends State<TrackSwiftCloud> {
         !['/accept', '/recover', '/confirm'].contains(uri.path))
       return;
     final token = uri.queryParameters['token_hash'];
-    if (token == null || lastLink == token) return;
-    lastLink = token;
+    final code = uri.queryParameters['code'];
+    if (uri.queryParameters.containsKey('error') ||
+        uri.fragment.contains('error=')) {
+      if (mounted) {
+        setState(
+          () => error = 'This verification link has expired or is invalid. Request another link.',
+        );
+      }
+      return;
+    }
+    final linkId = token ?? code;
+    if (linkId == null || lastLink == linkId) return;
+    lastLink = linkId;
     if (mounted)
       setState(() {
         passwordSetup = uri.path != '/confirm';
@@ -183,27 +209,35 @@ class _TrackSwiftCloudState extends State<TrackSwiftCloud> {
         error = null;
       });
     try {
-      await client.auth.verifyOTP(
-        tokenHash: token,
-        type: uri.path == '/recover'
-            ? OtpType.recovery
-            : uri.path == '/confirm'
-            ? OtpType.signup
-            : OtpType.invite,
-      );
+      if (code != null) {
+        await client.auth.getSessionFromUrl(uri);
+      } else {
+        await client.auth.verifyOTP(
+          tokenHash: token!,
+          type: uri.path == '/recover'
+              ? OtpType.recovery
+              : uri.path == '/confirm'
+              ? OtpType.signup
+              : OtpType.invite,
+        );
+      }
       if (uri.path == '/confirm') await refresh();
     } on AuthException catch (e) {
       if (mounted)
         setState(() {
           passwordSetup = false;
           inviteSetup = false;
-          error = authMessage(e);
+          error = uri.path == '/confirm'
+              ? 'Could not open this verification session. If you verified your email, sign in to continue.'
+              : authMessage(e);
         });
     } catch (_) {
       if (mounted)
         setState(() {
           passwordSetup = false;
-          error = 'This invitation is invalid or expired. Ask your owner for another invite.';
+          error = uri.path == '/confirm'
+              ? 'Could not restore your verification session. If your email was verified, sign in to continue.'
+              : 'This link is invalid or expired. Request another email.';
         });
     } finally {
       if (mounted) setState(() => busy = false);
@@ -265,8 +299,7 @@ class _TrackSwiftCloudState extends State<TrackSwiftCloud> {
     if (inviteSetup &&
         !RegExp(r'^[a-z0-9_]{3,32}$').hasMatch(f['username']!.toLowerCase())) {
       setState(
-        () => error =
-            'Use 3–32 letters, numbers or underscores for your username.',
+        () => error = 'Use 3ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Å“32 letters, numbers or underscores for your username.',
       );
       return;
     }
@@ -415,80 +448,110 @@ class _TrackSwiftCloudState extends State<TrackSwiftCloud> {
 
   Future<Map<String, String>?> organizationForm({bool workspaceOnly = false}) {
     final meta = client.auth.currentUser?.userMetadata ?? {};
-    return showDialog<Map<String, String>>(
-      context: context,
-      builder: (_) => OrganizationForm(
-        workspaceOnly: workspaceOnly,
-        initialName: workspaceOnly
-            ? meta['organization_name'] as String? ?? ''
-            : '',
-        initialHandle: workspaceOnly
-            ? meta['organization_handle'] as String? ?? ''
-            : '',
-        initialUsername: workspaceOnly ? meta['username'] as String? ?? '' : '',
-        suggest: (name) => client.rpc<String?>(
-          'suggest_organization_handle',
-          params: {'company_name': name},
-        ),
-        available: (handle) => client.rpc<bool>(
-          'organization_handle_available',
-          params: {'handle': handle},
+    return Navigator.of(context).push<Map<String, String>>(
+      MaterialPageRoute(
+        builder: (_) => OrganizationForm(
+          workspaceOnly: workspaceOnly,
+          initialName: workspaceOnly
+              ? meta['organization_name'] as String? ?? ''
+              : '',
+          initialHandle: workspaceOnly
+              ? meta['organization_handle'] as String? ?? ''
+              : '',
+          initialUsername: workspaceOnly
+              ? meta['username'] as String? ?? ''
+              : '',
+          suggest: (name) => client.rpc<String?>(
+            'suggest_organization_handle',
+            params: {'company_name': name},
+          ),
+          available: (handle) => client.rpc<bool>(
+            'organization_handle_available',
+            params: {'handle': handle},
+          ),
         ),
       ),
     );
   }
 
-  Future<void> signup() async {
-    final f = await organizationForm();
-    if (f == null || !mounted) return;
-    final slug = f['slug']!.toLowerCase();
-    final username = f['username']!.toLowerCase();
-    if (!RegExp(r'^[a-z][a-z0-9_]{2,39}$').hasMatch(slug) ||
-        !RegExp(r'^[a-z0-9_]{3,32}$').hasMatch(username)) {
-      setState(
-        () => error = 'Use 3–40 lowercase letters, numbers or underscores for the organization handle, starting with a letter. Usernames need 3–32 letters, numbers or underscores.',
-      );
-      return;
-    }
-    if (f['password']!.length < 8 || f['password'] != f['confirm']) {
-      setState(
-        () => error = 'Use at least 8 characters and match both passwords.',
-      );
-      return;
-    }
+  Future<bool> signUpWithEmail(String email, String password) async {
     setState(() {
       busy = true;
       error = null;
     });
     try {
       final result = await client.auth.signUp(
-        email: f['email']!,
-        password: f['password']!,
-        data: {
-          'trackswift_owner_signup': true,
-          'organization_name': f['name'],
-          'organization_handle': slug,
-          'username': username,
-        },
+        email: email,
+        password: password,
+        emailRedirectTo: 'trackswift://auth/confirm',
+        data: {'trackswift_owner_signup': true},
       );
+      if (!mounted) return false;
       if (result.session != null) {
         await refresh();
-      } else if (mounted) {
-        setState(() {
-          confirmationEmail = f['email'];
-          error = 'Check your email and enter the six-digit confirmation code.';
-        });
+      } else {
+        confirmationEmail = email;
       }
+      return true;
     } on AuthException catch (e) {
       if (mounted) setState(() => error = authMessage(e));
     } catch (_) {
       if (mounted)
         setState(
-          () => error = 'Could not create the account. Check your details or sign in if you already have one.',
+          () => error = 'Could not create your account. Check your connection and try again.',
         );
     } finally {
       if (mounted) setState(() => busy = false);
     }
+    return false;
+  }
+
+  Future<bool> signInWithEmail(String email, String password) async {
+    setState(() {
+      busy = true;
+      error = null;
+    });
+    try {
+      await client.auth.signInWithPassword(email: email, password: password);
+      await refresh();
+      return true;
+    } on AuthException catch (e) {
+      if (mounted) setState(() => error = authMessage(e));
+    } catch (_) {
+      if (mounted)
+        setState(
+          () =>
+              error = 'Could not sign in. Check your connection and try again.',
+        );
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+    return false;
+  }
+
+  Future<bool> resendVerification(String email) async {
+    setState(() {
+      busy = true;
+      error = null;
+    });
+    try {
+      await client.auth.resend(
+        type: OtpType.signup,
+        email: email,
+        emailRedirectTo: 'trackswift://auth/confirm',
+      );
+      return true;
+    } on AuthException catch (e) {
+      if (mounted) setState(() => error = authMessage(e));
+    } catch (_) {
+      if (mounted)
+        setState(
+          () => error = 'Could not request another link. Try again later.',
+        );
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+    return false;
   }
 
   Future<void> createWorkspace() async {
@@ -531,109 +594,89 @@ class _TrackSwiftCloudState extends State<TrackSwiftCloud> {
   }
 
   @override
-  Widget build(BuildContext context) => loading || busy
-      ? const Scaffold(body: Center(child: CircularProgressIndicator()))
-      : member != null && !passwordSetup
-      ? CloudHome(api: api, member: member!, onLogout: logout)
-      : Scaffold(
-          body: SafeArea(
-            child: Center(
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.all(24),
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 420),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      const Align(
-                        alignment: Alignment.centerLeft,
-                        child: BrandMark(size: 72),
-                      ),
-                      const SizedBox(height: 20),
-                      Text(
-                        'TrackSwift',
-                        style: Theme.of(context).textTheme.headlineLarge,
-                      ),
-                      const Text('Your company workspace'),
-                      const SizedBox(height: 24),
-                      if (error != null)
-                        Padding(
-                          padding: const EdgeInsets.only(bottom: 16),
-                          child: Text(error!),
-                        ),
-                      if (client.auth.currentSession != null &&
-                          !passwordSetup) ...[
-                        Text(
-                          client
-                                      .auth
-                                      .currentUser
-                                      ?.userMetadata?['trackswift_owner_signup'] ==
-                                  true
-                              ? 'Finish setting up your organization.'
-                              : 'This account has no active workspace access.',
-                        ),
-                        if (client
-                                .auth
-                                .currentUser
-                                ?.userMetadata?['trackswift_owner_signup'] ==
-                            true)
-                          FilledButton(
-                            onPressed: createWorkspace,
-                            child: const Text('Set up organization'),
-                          ),
-                        TextButton(
-                          onPressed: refresh,
-                          child: const Text('Retry'),
-                        ),
-                        OutlinedButton(
-                          onPressed: logout,
-                          child: const Text('Sign out'),
-                        ),
-                      ] else ...[
-                        FilledButton(
-                          onPressed: login,
-                          child: Text(
-                            passwordSetup ? 'Set password' : 'Sign in',
-                          ),
-                        ),
-                        if (!passwordSetup)
-                          OutlinedButton(
-                            onPressed: signup,
-                            child: const Text('Create organization'),
-                          ),
-                        if (!passwordSetup)
-                          const Padding(
-                            padding: EdgeInsets.only(top: 12),
-                            child: Text(
-                              'New here? Open the invitation email from your owner.',
-                            ),
-                          ),
-                        if (!passwordSetup)
-                          TextButton(
-                            onPressed: recover,
-                            child: const Text('Forgot password?'),
-                          ),
-                        if (!passwordSetup)
-                          TextButton(
-                            onPressed: verifyEmailCode,
-                            child: const Text('Enter email code'),
-                          ),
-                        if (!passwordSetup)
-                          TextButton(
-                            onPressed: resendSignupCode,
-                            child: const Text('Resend signup code'),
-                          ),
-                        if (passwordSetup)
-                          TextButton(
-                            onPressed: logout,
-                            child: const Text('Cancel'),
-                          ),
-                      ],
-                    ],
+  Widget build(BuildContext context) {
+    if (loading ||
+        (busy && (passwordSetup || client.auth.currentSession != null))) {
+      return const Scaffold(body: Center(child: CircularProgressIndicator()));
+    }
+    if (member != null && !passwordSetup) {
+      return CloudHome(api: api, member: member!, onLogout: logout);
+    }
+    if (!passwordSetup && client.auth.currentSession == null) {
+      return AuthScreen(
+        onSignIn: signInWithEmail,
+        onSignUp: signUpWithEmail,
+        onResend: resendVerification,
+        onRecover: recover,
+        onCode: verifyEmailCode,
+        busy: busy,
+        error: error,
+      );
+    }
+    final owner =
+        client.auth.currentUser?.userMetadata?['trackswift_owner_signup'] ==
+        true;
+    final colors = Theme.of(context).colorScheme;
+    return Scaffold(
+      body: SafeArea(
+        child: Center(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(24),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 440),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const Align(
+                    alignment: Alignment.centerLeft,
+                    child: BrandMark(size: 48),
                   ),
-                ),
+                  const SizedBox(height: 24),
+                  Text(
+                    passwordSetup
+                        ? 'Set your password'
+                        : owner
+                        ? 'Set up your organization'
+                        : 'Workspace access',
+                    style: Theme.of(context).textTheme.headlineMedium?.copyWith(
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: -1,
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  Text(
+                    passwordSetup
+                        ? 'Finish securing your TrackSwift account.'
+                        : owner
+                        ? 'Your email is verified. Add your company name, unique Company ID and username to get started.'
+                        : 'This account has no active workspace. Ask your owner for an invitation.',
+                    style: TextStyle(
+                      color: colors.onSurfaceVariant,
+                      height: 1.4,
+                    ),
+                  ),
+                  const SizedBox(height: 24),
+                  if (error != null) ...[
+                    Text(error!, style: TextStyle(color: colors.error)),
+                    const SizedBox(height: 16),
+                  ],
+                  if (passwordSetup)
+                    FilledButton(
+                      onPressed: login,
+                      child: const Text('Choose password'),
+                    )
+                  else if (owner)
+                    FilledButton(
+                      onPressed: createWorkspace,
+                      child: const Text('Set up organization'),
+                    ),
+                  TextButton(onPressed: logout, child: const Text('Sign out')),
+                ],
               ),
             ),
           ),
-        );
+        ),
+      ),
+    );
+  }
 }

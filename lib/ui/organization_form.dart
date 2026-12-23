@@ -3,6 +3,8 @@ import 'dart:async';
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 
+import 'brand_mark.dart';
+
 String suggestedHandle(String name) {
   var base = name.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]+'), '_');
   base = base.replaceAll(RegExp(r'^_+|_+$'), '');
@@ -36,9 +38,6 @@ class _OrganizationFormState extends State<OrganizationForm> {
   late final name = TextEditingController(text: widget.initialName);
   late final handle = TextEditingController(text: widget.initialHandle);
   late final username = TextEditingController(text: widget.initialUsername);
-  final email = TextEditingController();
-  final password = TextEditingController();
-  final confirm = TextEditingController();
   final form = GlobalKey<FormState>();
   Timer? timer;
   int revision = 0;
@@ -72,7 +71,7 @@ class _OrganizationFormState extends State<OrganizationForm> {
     final company = name.text.trim();
     setState(() {
       taken = false;
-      status = value.isEmpty ? '' : 'Checking availability…';
+      status = value.isEmpty ? '' : 'Checking availabilityâ€¦';
     });
     if (value.isEmpty) return;
     timer = Timer(const Duration(milliseconds: 450), () async {
@@ -106,120 +105,127 @@ class _OrganizationFormState extends State<OrganizationForm> {
       'name': name.text.trim(),
       'slug': handle.text.trim().toLowerCase(),
       'username': username.text.trim().toLowerCase(),
-      if (!widget.workspaceOnly) 'email': email.text.trim(),
-      if (!widget.workspaceOnly) 'password': password.text,
-      if (!widget.workspaceOnly) 'confirm': confirm.text,
     });
   }
 
   @override
   void dispose() {
     timer?.cancel();
-    for (final c in [name, handle, username, email, password, confirm]) {
+    for (final c in [name, handle, username]) {
       c.dispose();
     }
     super.dispose();
   }
 
   @override
-  Widget build(BuildContext context) => AlertDialog(
-    title: Text(
-      widget.workspaceOnly ? 'Set up organization' : 'Create organization',
-    ),
-    content: SizedBox(
-      width: 420,
-      child: SingleChildScrollView(
-        child: Form(
-          key: form,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextFormField(
-                controller: name,
-                decoration: const InputDecoration(
-                  labelText: 'Organization name',
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    return Scaffold(
+      appBar: AppBar(title: const Text('Organization setup')),
+      body: SafeArea(
+        child: Center(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(24),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 440),
+              child: Form(
+                key: form,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    const Align(
+                      alignment: Alignment.centerLeft,
+                      child: BrandMark(size: 48),
+                    ),
+                    const SizedBox(height: 24),
+                    Text(
+                      'Set up your organization',
+                      style: Theme.of(context).textTheme.headlineMedium
+                          ?.copyWith(
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: -1,
+                          ),
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      'Choose a name and a unique Company ID for your workspace.',
+                      style: TextStyle(
+                        color: colors.onSurfaceVariant,
+                        height: 1.4,
+                      ),
+                    ),
+                    const SizedBox(height: 28),
+                    TextFormField(
+                      controller: name,
+                      decoration: const InputDecoration(
+                        labelText: 'Organization name',
+                        prefixIcon: Icon(Icons.business_outlined),
+                      ),
+                      onChanged: nameChanged,
+                      validator: (v) =>
+                          v == null || v.trim().isEmpty || v.trim().length > 100
+                          ? 'Enter a name up to 100 characters'
+                          : null,
+                    ),
+                    const SizedBox(height: 16),
+                    TextFormField(
+                      controller: handle,
+                      autocorrect: false,
+                      textCapitalization: TextCapitalization.none,
+                      onChanged: handleChanged,
+                      decoration: InputDecoration(
+                        labelText: 'Company ID',
+                        prefixText: '@',
+                        helperText: status.isEmpty
+                            ? 'Your unique company handle'
+                            : status,
+                        suffixIcon: IconButton(
+                          tooltip: 'Suggest a Company ID',
+                          onPressed: () {
+                            manual = false;
+                            nameChanged(name.text);
+                          },
+                          icon: const Icon(Icons.auto_awesome),
+                        ),
+                      ),
+                      validator: (v) =>
+                          handlePattern.hasMatch((v ?? '').trim().toLowerCase())
+                          ? null
+                          : 'Use 3–40 letters, numbers or underscores',
+                    ),
+                    const SizedBox(height: 16),
+                    TextFormField(
+                      controller: username,
+                      autocorrect: false,
+                      decoration: const InputDecoration(
+                        labelText: 'Your username',
+                        prefixIcon: Icon(Icons.person_outline),
+                      ),
+                      validator: (v) =>
+                          RegExp(r'^[a-z0-9_]{3,32}$')
+                              .hasMatch((v ?? '').trim().toLowerCase())
+                          ? null
+                          : 'Use 3–32 letters, numbers or underscores',
+                    ),
+                    if (taken) ...[
+                      const SizedBox(height: 12),
+                      Text(
+                        'Choose another Company ID.',
+                        style: TextStyle(color: colors.error),
+                      ),
+                    ],
+                    const SizedBox(height: 24),
+                    FilledButton(
+                      onPressed: submit,
+                      child: const Text('Create workspace'),
+                    ),
+                  ],
                 ),
-                onChanged: nameChanged,
-                validator: (v) =>
-                    v == null || v.trim().isEmpty || v.trim().length > 100
-                    ? 'Enter a name up to 100 characters'
-                    : null,
               ),
-              TextFormField(
-                controller: handle,
-                autocorrect: false,
-                textCapitalization: TextCapitalization.none,
-                onChanged: handleChanged,
-                decoration: InputDecoration(
-                  labelText: 'Company ID',
-                  prefixText: '@',
-                  helperText: status.isEmpty
-                      ? 'Your unique public handle'
-                      : status,
-                  suffixIcon: IconButton(
-                    tooltip: 'Suggest a handle',
-                    onPressed: () {
-                      manual = false;
-                      nameChanged(name.text);
-                    },
-                    icon: const Icon(Icons.auto_awesome),
-                  ),
-                ),
-                validator: (v) =>
-                    handlePattern.hasMatch((v ?? '').trim().toLowerCase())
-                    ? null
-                    : 'Use 3–40 letters, numbers or underscores',
-              ),
-              TextFormField(
-                controller: username,
-                autocorrect: false,
-                decoration: const InputDecoration(labelText: 'Your username'),
-                validator: (v) =>
-                    RegExp(r'^[a-z0-9_]{3,32}$')
-                        .hasMatch((v ?? '').trim().toLowerCase())
-                    ? null
-                    : 'Use 3–32 letters, numbers or underscores',
-              ),
-              if (!widget.workspaceOnly) ...[
-                TextFormField(
-                  controller: email,
-                  keyboardType: TextInputType.emailAddress,
-                  decoration: const InputDecoration(labelText: 'Email'),
-                  validator: (v) =>
-                      RegExp(r'^[^ @]+@[^ @]+\.[^ @]+$')
-                          .hasMatch((v ?? '').trim())
-                      ? null
-                      : 'Enter a valid email',
-                ),
-                TextFormField(
-                  controller: password,
-                  obscureText: true,
-                  decoration: const InputDecoration(labelText: 'Password'),
-                  validator: (v) => (v ?? '').length >= 8
-                      ? null
-                      : 'Use at least 8 characters',
-                ),
-                TextFormField(
-                  controller: confirm,
-                  obscureText: true,
-                  decoration: const InputDecoration(
-                    labelText: 'Confirm password',
-                  ),
-                  validator: (v) =>
-                      v == password.text ? null : 'Passwords must match',
-                ),
-              ],
-            ],
+            ),
           ),
         ),
       ),
-    ),
-    actions: [
-      TextButton(
-        onPressed: () => Navigator.pop(context),
-        child: const Text('Cancel'),
-      ),
-      FilledButton(onPressed: submit, child: const Text('Continue')),
-    ],
-  );
+    );
+  }
 }

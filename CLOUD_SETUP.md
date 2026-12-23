@@ -18,6 +18,8 @@ The migration preserves the original company's data and assigns it a generated l
 
 In the Supabase dashboard, enable new user signups and email confirmation. Keep email/password authentication enabled. Configure custom SMTP for production email delivery.
 
+Under Authentication → URL Configuration, add `trackswift://auth/confirm` to the redirect allow list. The Android app uses PKCE, so open the signup link on the device that started signup. If the session cannot be restored after email verification, sign in with the account password.
+
 Under Authentication email templates, set the subjects and paste the corresponding HTML files from this repository.
 
 | Template | File | Subject |
@@ -26,12 +28,12 @@ Under Authentication email templates, set the subjects and paste the correspondi
 | Invite user | supabase/templates/invite.html | Your TrackSwift invitation |
 | Reset password | supabase/templates/recovery.html | Reset your TrackSwift password |
 
-Keep the token and token-hash links intact and disable email link tracking. Copy the latest versions of all three templates into the dashboard so emails include the six-digit code. Users can select Enter email code in TrackSwift if links do not open. Test signup and login on Android. Dashboard settings may need to be updated manually after deploying migrations.
+Copy the latest Confirm signup template into the dashboard. Its `{{ .ConfirmationURL }}` link verifies the email with Supabase and returns to TrackSwift. The app collects organization details after sign-in. Copy the invite and reset templates as well. Disable email link tracking. The optional code entry screen remains available for older invitation and reset emails. Test signup and login on Android. Dashboard settings may need to be updated manually after deploying migrations.
 
 ## User flow
 
-1. A new owner selects Create organization. The app suggests a unique Company ID such as @acme_team from the display name. The owner can edit it and see availability before entering their username, email and password.
-2. They confirm their email and select Set up organization. If the handle is already taken, they can choose another.
+1. A new owner selects Create an account and enters their email and password.
+2. They open the verification link on the Android device used to sign up. In TrackSwift they enter their organization name, Company ID and username. The app suggests a unique Company ID such as @acme_team and checks availability.
 3. They configure currency and time zone in Settings and invite staff from Team.
 4. Invited users open the email, choose a username and password, and join the inviting organization.
 
