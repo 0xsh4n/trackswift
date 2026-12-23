@@ -26,7 +26,7 @@ Under Authentication email templates, set the subjects and paste the correspondi
 | Invite user | supabase/templates/invite.html | Your TrackSwift invitation |
 | Reset password | supabase/templates/recovery.html | Reset your TrackSwift password |
 
-Keep the token-hash links intact and disable email link tracking. Test links on Android. Dashboard settings may need to be updated manually after deploying migrations.
+Keep the token and token-hash links intact and disable email link tracking. Copy the latest versions of all three templates into the dashboard so emails include the six-digit code. Users can select Enter email code in TrackSwift if links do not open. Test signup and login on Android. Dashboard settings may need to be updated manually after deploying migrations.
 
 ## User flow
 

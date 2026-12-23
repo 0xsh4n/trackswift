@@ -114,7 +114,39 @@ class _TrackSwiftCloudState extends State<TrackSwiftCloud> {
   StreamSubscription<Uri>? linkSub;
   Map<String, dynamic>? member;
   bool loading = true, passwordSetup = false, inviteSetup = false, busy = false;
-  String? error, lastLink;
+  String? error, lastLink, confirmationEmail;
+
+  String authMessage(AuthException e) {
+    switch (e.code) {
+      case 'invalid_credentials':
+        return 'Email or password is incorrect.';
+      case 'email_not_confirmed':
+        return 'Confirm your email first. You can enter the email code here.';
+      case 'over_email_send_rate_limit':
+      case 'over_request_rate_limit':
+        return 'Too many attempts. Wait a little before trying again.';
+      case 'signup_disabled':
+        return 'New signups are disabled. Contact the workspace administrator.';
+      case 'weak_password':
+        return 'Choose a stronger password.';
+      case 'email_address_not_authorized':
+        return 'The email service cannot send to this address yet. Ask the administrator to configure SMTP.';
+      case 'email_address_invalid':
+        return 'Enter a valid email address.';
+      case 'email_provider_disabled':
+        return 'Email sign-in is disabled. Contact the administrator.';
+      case 'unexpected_failure':
+        return 'The authentication service could not complete the request. Check SMTP or try again later.';
+      case 'otp_expired':
+        return 'This code has expired. Request a new email.';
+      default:
+        if (e is AuthRetryableFetchException) {
+          return 'Could not reach the sign-in service. Check your connection.';
+        }
+        return 'Authentication failed. Check your details and try again.';
+    }
+  }
+
   @override
   void initState() {
     super.initState();
@@ -160,6 +192,13 @@ class _TrackSwiftCloudState extends State<TrackSwiftCloud> {
             : OtpType.invite,
       );
       if (uri.path == '/confirm') await refresh();
+    } on AuthException catch (e) {
+      if (mounted)
+        setState(() {
+          passwordSetup = false;
+          inviteSetup = false;
+          error = authMessage(e);
+        });
     } catch (_) {
       if (mounted)
         setState(() {
@@ -184,6 +223,15 @@ class _TrackSwiftCloudState extends State<TrackSwiftCloud> {
           member = m;
           loading = false;
         });
+    } on PostgrestException catch (e) {
+      if (mounted)
+        setState(() {
+          loading = false;
+          error =
+              'Workspace access failed (' +
+              (e.code ?? 'unknown') +
+              '). Contact your administrator.';
+        });
     } catch (_) {
       if (mounted)
         setState(() {
@@ -207,7 +255,7 @@ class _TrackSwiftCloudState extends State<TrackSwiftCloud> {
       ],
     );
     if (f == null || !mounted) return;
-    if (f['password']!.length < 8 ||
+    if ((passwordSetup && f['password']!.length < 8) ||
         (passwordSetup && f['password'] != f['confirm'])) {
       setState(
         () => error = 'Use at least 8 characters and match both passwords.',
@@ -245,6 +293,8 @@ class _TrackSwiftCloudState extends State<TrackSwiftCloud> {
         );
       }
       await refresh();
+    } on AuthException catch (e) {
+      if (mounted) setState(() => error = authMessage(e));
     } on PostgrestException catch (e) {
       if (mounted)
         setState(
@@ -286,6 +336,80 @@ class _TrackSwiftCloudState extends State<TrackSwiftCloud> {
     } catch (_) {
       if (mounted)
         setState(() => error = 'Could not request a reset. Try again later.');
+    }
+  }
+
+  Future<void> verifyEmailCode() async {
+    final f = await showFields(context, 'Enter email code', [
+      FieldSpec('email', 'Email', value: confirmationEmail ?? ''),
+      const FieldSpec(
+        'purpose',
+        'Code type',
+        options: ['Signup', 'Invitation', 'Password reset'],
+      ),
+      const FieldSpec('code', '6-digit code', number: true),
+    ]);
+    if (f == null || !mounted) return;
+    if (!RegExp(r'^\d{6}$').hasMatch(f['code']!)) {
+      setState(() => error = 'Enter the six-digit code from your email.');
+      return;
+    }
+    final type = switch (f['purpose']) {
+      'Invitation' => OtpType.invite,
+      'Password reset' => OtpType.recovery,
+      _ => OtpType.signup,
+    };
+    setState(() {
+      busy = true;
+      error = null;
+      passwordSetup = type != OtpType.signup;
+      inviteSetup = type == OtpType.invite;
+    });
+    try {
+      await client.auth.verifyOTP(
+        email: f['email'],
+        token: f['code'],
+        type: type,
+      );
+      confirmationEmail = null;
+      if (type == OtpType.signup) await refresh();
+    } on AuthException catch (e) {
+      if (mounted)
+        setState(() {
+          passwordSetup = false;
+          inviteSetup = false;
+          error = authMessage(e);
+        });
+    } catch (_) {
+      if (mounted)
+        setState(() {
+          passwordSetup = false;
+          inviteSetup = false;
+          error =
+              'Could not verify the code. Check your connection and try again.';
+        });
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  Future<void> resendSignupCode() async {
+    final f = await showFields(context, 'Resend signup code', [
+      FieldSpec('email', 'Email', value: confirmationEmail ?? ''),
+    ]);
+    if (f == null || !mounted) return;
+    try {
+      await client.auth.resend(type: OtpType.signup, email: f['email']);
+      if (mounted)
+        setState(() {
+          confirmationEmail = f['email'];
+          error = 'If the account is awaiting confirmation, a new code has been sent.';
+        });
+    } on AuthException catch (e) {
+      if (mounted) setState(() => error = authMessage(e));
+    } catch (_) {
+      if (mounted)
+        setState(() => error = 'Could not resend the code. Try again later.');
     }
   }
 
@@ -350,11 +474,13 @@ class _TrackSwiftCloudState extends State<TrackSwiftCloud> {
       if (result.session != null) {
         await refresh();
       } else if (mounted) {
-        setState(
-          () => error =
-              'Check your email to confirm your account, then open TrackSwift.',
-        );
+        setState(() {
+          confirmationEmail = f['email'];
+          error = 'Check your email and enter the six-digit confirmation code.';
+        });
       }
+    } on AuthException catch (e) {
+      if (mounted) setState(() => error = authMessage(e));
     } catch (_) {
       if (mounted)
         setState(
@@ -486,6 +612,16 @@ class _TrackSwiftCloudState extends State<TrackSwiftCloud> {
                           TextButton(
                             onPressed: recover,
                             child: const Text('Forgot password?'),
+                          ),
+                        if (!passwordSetup)
+                          TextButton(
+                            onPressed: verifyEmailCode,
+                            child: const Text('Enter email code'),
+                          ),
+                        if (!passwordSetup)
+                          TextButton(
+                            onPressed: resendSignupCode,
+                            child: const Text('Resend signup code'),
                           ),
                         if (passwordSetup)
                           TextButton(
