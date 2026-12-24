@@ -21,12 +21,18 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ inputs.release_tag && format('refs/tags/{0}', inputs.release_tag) || github.ref }}
-      - uses: supabase/setup-cli@v1
+      - name: Install Supabase CLI
+        id: supabase_cli
+        uses: supabase/setup-cli@v3
         with:
-          version: latest
-      - run: supabase start
-      - run: supabase test db
-      - if: always()
+          version: '2.122.1'
+      - name: Start local Supabase
+        id: supabase_start
+        run: supabase start
+      - name: Test database
+        run: supabase test db
+      - name: Stop local Supabase
+        if: always() && steps.supabase_cli.outcome == 'success'
         run: supabase stop --no-backup
   check:
     runs-on: ubuntu-latest
