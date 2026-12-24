@@ -10,6 +10,7 @@ import '../data/reports.dart';
 import '../data/transfer.dart';
 import '../ui/brand_mark.dart';
 import '../ui/forms.dart';
+import '../ui/track_reports.dart';
 import '../ui/track_surfaces.dart';
 import 'cloud_api.dart';
 
@@ -44,6 +45,7 @@ class _CloudHomeState extends State<CloudHome> {
   bool storageFailed = false;
   Future<Map<String, dynamic>>? data;
   Timer? timer;
+  ReportPeriod reportPeriod = ReportPeriod.day;
   String? reportFrom, reportTo;
   final pages = const {
     'Sell': 'sell',
@@ -155,14 +157,16 @@ class _CloudHomeState extends State<CloudHome> {
           .order('id', ascending: false)
           .limit(500);
     if (page == 'Reports') {
-      final from = reportFrom ?? result['today'] as String;
-      final to = reportTo ?? result['today'] as String;
+      final today = result['today'] as String;
+      final computed = reportPeriod == ReportPeriod.custom
+          ? (from: reportFrom ?? today, to: reportTo ?? today)
+          : computePeriodRange(reportPeriod, today);
       result['report'] = await api.client.rpc<Map<String, dynamic>>(
         'report_range',
-        params: {'first_day': from, 'last_day': to},
+        params: {'first_day': computed.from, 'last_day': computed.to},
       );
-      result['from'] = from;
-      result['to'] = to;
+      result['from'] = computed.from;
+      result['to'] = computed.to;
     }
     if (page == 'Close day')
       result['closes'] = await api.list('day_closes', order: 'business_date');
@@ -509,53 +513,103 @@ class _CloudHomeState extends State<CloudHome> {
         'from',
         'From',
         date: true,
-        value: reportFrom ?? d['today'] as String,
+        value: reportFrom ?? d['from'] as String? ?? d['today'] as String,
       ),
       FieldSpec(
         'to',
         'To',
         date: true,
-        value: reportTo ?? d['today'] as String,
+        value: reportTo ?? d['to'] as String? ?? d['today'] as String,
       ),
     ]);
     if (f == null) return;
     if (f['from']!.compareTo(f['to']!) > 0)
       throw StateError('Choose a valid range.');
+    final diff = DateTime.parse(f['to']!)
+        .difference(DateTime.parse(f['from']!))
+        .inDays;
+    if (diff > 366) {
+      throw StateError('Choose a range of up to 366 days.');
+    }
+    reportPeriod = ReportPeriod.custom;
     reportFrom = f['from'];
     reportTo = f['to'];
   }
 
   Future<void> export(Map<String, dynamic> d, bool pdf) async {
+    final opts = await showReportExportSheet(
+      context,
+      initialPdf: pdf,
+      hasHours: false,
+      defaultTitle: 'TrackSwift ${d['from']} to ${d['to']}',
+    );
+    if (opts == null || !mounted) return;
     final r = d['report'] as Map;
-    final lines = [
-      'TrackSwift ' + d['from'].toString() + ' to ' + d['to'].toString(),
-      'Cash basis',
-      'Sales: ' + money(r['sales'] as int, d),
-      'Expenses: ' + money(r['expenses'] as int, d),
-      'Profit: ' + money((r['sales'] as int) - (r['expenses'] as int), d),
-      'Top items',
-      for (final x in r['top'] as List)
-        x['name'].toString() +
-            ' x ' +
-            x['qty'].toString() +
-            ': ' +
-            money(x['total'] as int, d),
-    ];
-    if (pdf) {
+    final sales = r['sales'] as int;
+    final expenses = r['expenses'] as int;
+    final profit = sales - expenses;
+    final margin = sales <= 0
+        ? '0.0%'
+        : '${(profit * 100.0 / sales).toStringAsFixed(1)}%';
+    final headerTitle = opts.title.isEmpty
+        ? 'TrackSwift ${d['from']} to ${d['to']}'
+        : opts.title;
+
+    if (opts.pdf) {
+      final lines = <String>[
+        headerTitle,
+        '${d['from']} to ${d['to']} · Cash basis',
+        if (opts.includePnl) ...[
+          '',
+          'Profit & Loss',
+          'Sales: ${money(sales, d)}',
+          'Expenses: ${money(expenses, d)}',
+          'Net profit: ${money(profit, d)} ($margin)',
+        ],
+        if (opts.includePayments) ...[
+          '',
+          'Payment split',
+          for (final x in r['payments'] as List)
+            '${x['payment']}: ${money(x['total'] as int, d)}',
+        ],
+        if (opts.includeTopItems) ...[
+          '',
+          'Top items',
+          for (final x in r['top'] as List)
+            '${x['name']} x ${x['qty']}: ${money(x['total'] as int, d)}',
+        ],
+        if (opts.includeDaily) ...[
+          '',
+          'Daily sales',
+          for (final x in r['daily'] as List)
+            '${x['day']}: ${money(x['total'] as int, d)}',
+        ],
+      ];
       await shareFiles({'trackswift-report.pdf': reportPdf(lines)});
     } else {
+      final rowsOut = <List<Object?>>[
+        ['Report', headerTitle, 'From', d['from'], 'To', d['to']],
+        if (opts.includePnl) ...[
+          ['Sales (minor units)', sales],
+          ['Expenses (minor units)', expenses],
+          ['Profit (minor units)', profit],
+          ['Net margin', margin],
+        ],
+        if (opts.includePayments) ...[
+          ['Payment', 'Sales (minor units)'],
+          for (final x in r['payments'] as List) [x['payment'], x['total']],
+        ],
+        if (opts.includeTopItems) ...[
+          ['Item', 'Quantity', 'Sales (minor units)'],
+          for (final x in r['top'] as List) [x['name'], x['qty'], x['total']],
+        ],
+        if (opts.includeDaily) ...[
+          ['Day', 'Sales (minor units)'],
+          for (final x in r['daily'] as List) [x['day'], x['total']],
+        ],
+      ];
       await shareFiles({
-        'trackswift-report.csv': utf8.encode(
-          csvRows([
-            ['From', d['from'], 'To', d['to']],
-            ['Sales (minor units)', r['sales']],
-            ['Expenses (minor units)', r['expenses']],
-            ['Item', 'Quantity', 'Sales (minor units)'],
-            for (final x in r['top'] as List) [x['name'], x['qty'], x['total']],
-            ['Day', 'Sales (minor units)'],
-            for (final x in r['daily'] as List) [x['day'], x['total']],
-          ]),
-        ),
+        'trackswift-report.csv': utf8.encode(csvRows(rowsOut)),
       });
     }
   }
@@ -620,7 +674,16 @@ class _CloudHomeState extends State<CloudHome> {
                         : () => setState(() => cart[id] = qty - 1),
                     icon: const Icon(Icons.remove),
                   ),
-                  Text(qty.toString()),
+                  SizedBox(
+                    width: 24,
+                    child: Text(
+                      qty.toString(),
+                      textAlign: TextAlign.center,
+                      style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                  ),
                   IconButton(
                     tooltip: 'Add one',
                     onPressed: pendingRequest != null || qty >= 999
@@ -636,6 +699,14 @@ class _CloudHomeState extends State<CloudHome> {
       }
     } else if (page == 'Items') {
       add(action('Add item or bundle', () => editItem(null, catalog)));
+      if (catalog.isEmpty) {
+        add(
+          const TrackEmptyState(
+            title: 'No items yet',
+            description: 'Add your first item or bundle to build the catalog.',
+          ),
+        );
+      }
       for (final i in catalog) {
         add(
           TrackListRow(
@@ -658,60 +729,142 @@ class _CloudHomeState extends State<CloudHome> {
       }
     } else if (page == 'Today' || page == 'Expenses') {
       if (page == 'Expenses') add(action('Add expense', expense));
+      final salesRows = page == 'Today'
+          ? rows(d, 'sales')
+          : const <Map<String, dynamic>>[];
+      final expenseRows = rows(d, 'expenses');
       if (page == 'Today') {
         add(
-          Text(
-            d['today'].toString(),
-            style: Theme.of(context).textTheme.titleLarge,
+          Padding(
+            padding: const EdgeInsets.only(bottom: 4),
+            child: Text(
+              d['today'].toString(),
+              style: Theme.of(context).textTheme.titleLarge,
+            ),
           ),
         );
-        for (final s in rows(d, 'sales')) {
-          add(recordTile('sale', s, money(s['total'] as int, d)));
+        if (salesRows.isNotEmpty) {
+          add(const TrackSectionHeader('Sales'));
+          for (final s in salesRows) {
+            add(recordTile('sale', s, money(s['total'] as int, d)));
+          }
         }
       }
-      for (final e in rows(d, 'expenses')) {
+      if (expenseRows.isNotEmpty) {
+        if (page == 'Today') add(const TrackSectionHeader('Expenses'));
+        for (final e in expenseRows) {
+          add(
+            recordTile(
+              'expense',
+              e,
+              e['category'].toString() + ' · ' + money(e['amount'] as int, d),
+            ),
+          );
+        }
+      }
+      if (salesRows.isEmpty && expenseRows.isEmpty) {
         add(
-          recordTile(
-            'expense',
-            e,
-            e['category'].toString() + ' · ' + money(e['amount'] as int, d),
+          const TrackEmptyState(
+            title: 'No entries yet',
+            description: 'Recorded sales and expenses will appear here.',
           ),
         );
       }
-      if (children.isEmpty) add(const Text('No entries yet.'));
     } else if (page == 'Reports') {
       final r = d['report'] as Map;
-      add(action('Choose dates', () => range(d), icon: Icons.calendar_today));
-      add(Text(d['from'].toString() + ' to ' + d['to'].toString()));
-      add(const Text('Cash basis'));
+      final sales = r['sales'] as int;
+      final expenses = r['expenses'] as int;
+      final payments = (r['payments'] as List).cast<Map>();
+      final top = (r['top'] as List).cast<Map>();
+      final daily = (r['daily'] as List? ?? const [])
+          .cast<Map>()
+          .map((e) => TrackDailyPoint(e['day'].toString(), e['total'] as int))
+          .toList();
       add(
-        TrackReportSummary(
-          sales: money(r['sales'] as int, d),
-          expenses: money(r['expenses'] as int, d),
-          profit: money((r['sales'] as int) - (r['expenses'] as int), d),
+        Wrap(
+          spacing: 8,
+          runSpacing: 4,
+          children: [
+            for (final p in ReportPeriod.values)
+              ChoiceChip(
+                label: Text(p.label),
+                selected: reportPeriod == p,
+                onSelected: (_) {
+                  if (p == ReportPeriod.custom) {
+                    run(() => range(d));
+                  } else {
+                    setState(() => reportPeriod = p);
+                    refresh();
+                  }
+                },
+              ),
+          ],
         ),
       );
-      for (final x in r['payments'] as List) {
-        add(
-          ListTile(
-            title: Text(x['payment'].toString()),
-            trailing: Text(money(x['total'] as int, d)),
-          ),
-        );
-      }
-      for (final x in r['top'] as List) {
-        add(
-          ListTile(
-            title: Text(x['name'].toString()),
-            trailing: Text(money(x['total'] as int, d)),
-          ),
-        );
-      }
       add(
-        action('Share PDF', () => export(d, true), icon: Icons.picture_as_pdf),
+        Padding(
+          padding: const EdgeInsets.only(top: 12),
+          child: Text(
+            d['from'].toString() + ' to ' + d['to'].toString(),
+            style: Theme.of(context).textTheme.titleMedium,
+          ),
+        ),
       );
-      add(action('Share CSV', () => export(d, false), icon: Icons.table_chart));
+      add(
+        Text(
+          'Cash basis',
+          style: Theme.of(context).textTheme.bodySmall
+              ?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant),
+        ),
+      );
+      add(
+        TrackPnlCard(
+          salesMinor: sales,
+          expensesMinor: expenses,
+          formatMoney: (m) => money(m, d),
+        ),
+      );
+      add(const TrackSectionHeader('Daily sales'));
+      add(TrackSalesChart(points: daily, formatMoney: (m) => money(m, d)));
+      add(const TrackSectionHeader('Payment split'));
+      if (payments.isEmpty) {
+        add(const Text('No sales in this period.'));
+      }
+      for (final x in payments) {
+        final total = x['total'] as int;
+        add(
+          TrackShareRow(
+            label: x['payment'].toString(),
+            amountText: money(total, d),
+            share: sales <= 0 ? 0 : total / sales,
+          ),
+        );
+      }
+      add(const TrackSectionHeader('Top items'));
+      if (top.isEmpty) {
+        add(const Text('No items sold in this period.'));
+      }
+      for (final x in top) {
+        final total = x['total'] as int;
+        add(
+          TrackShareRow(
+            label: x['name'].toString(),
+            subtitle: '${x['qty']} sold',
+            amountText: money(total, d),
+            share: sales <= 0 ? 0 : total / sales,
+          ),
+        );
+      }
+      add(const SizedBox(height: 16));
+      add(
+        action('Export PDF', () => export(d, true), icon: Icons.picture_as_pdf),
+      );
+      add(const SizedBox(height: 8));
+      add(
+        action('Export CSV', () => export(d, false), icon: Icons.table_chart),
+      );
     } else if (page == 'Close day') {
+      final closes = rows(d, 'closes');
       add(
         action(
           'Count cash and close today',
@@ -719,22 +872,32 @@ class _CloudHomeState extends State<CloudHome> {
           icon: Icons.lock,
         ),
       );
-      for (final c in rows(d, 'closes')) {
+      if (closes.isEmpty) {
         add(
-          ListTile(
-            title: Text(c['business_date'].toString()),
-            subtitle: Text(
-              'Difference: ' +
-                  money((c['counted'] as int) - (c['expected'] as int), d),
-            ),
-            trailing: c['reopened'] == true
-                ? const Text('Open')
-                : TextButton(
-                    onPressed: () => run(
-                      () => api.rpc('reopen_day', {'d': c['business_date']}),
+          const TrackEmptyState(
+            title: 'No closed days yet',
+            description: 'Closed business days and cash counts appear here.',
+          ),
+        );
+      }
+      for (final c in closes) {
+        add(
+          TrackListRow(
+            child: ListTile(
+              title: Text(c['business_date'].toString()),
+              subtitle: Text(
+                'Difference: ' +
+                    money((c['counted'] as int) - (c['expected'] as int), d),
+              ),
+              trailing: c['reopened'] == true
+                  ? const Text('Open')
+                  : TextButton(
+                      onPressed: () => run(
+                        () => api.rpc('reopen_day', {'d': c['business_date']}),
+                      ),
+                      child: const Text('Reopen'),
                     ),
-                    child: const Text('Reopen'),
-                  ),
+            ),
           ),
         );
       }
@@ -742,27 +905,31 @@ class _CloudHomeState extends State<CloudHome> {
       if (owner) add(action('Invite by email', invite, icon: Icons.person_add));
       for (final m in rows(d, 'members')) {
         add(
-          ListTile(
-            title: Text(m['email'].toString()),
-            subtitle: Text(
-              m['role'].toString() +
-                  (m['active'] == true ? '' : ' · Suspended'),
+          TrackListRow(
+            child: ListTile(
+              title: Text(m['email'].toString()),
+              subtitle: Text(
+                m['role'].toString() +
+                    (m['active'] == true ? '' : ' · Suspended'),
+              ),
+              trailing: owner && m['user_id'] != api.client.auth.currentUser?.id
+                  ? IconButton(
+                      onPressed: () => run(() => editMember(m)),
+                      icon: const Icon(Icons.edit),
+                    )
+                  : null,
             ),
-            trailing: owner && m['user_id'] != api.client.auth.currentUser?.id
-                ? IconButton(
-                    onPressed: () => run(() => editMember(m)),
-                    icon: const Icon(Icons.edit),
-                  )
-                : null,
           ),
         );
       }
       for (final i in rows(d, 'invites')) {
         if (i['accepted_at'] == null)
           add(
-            ListTile(
-              title: Text(i['email'].toString()),
-              subtitle: const Text('Invite pending'),
+            TrackListRow(
+              child: ListTile(
+                title: Text(i['email'].toString()),
+                subtitle: const Text('Invite pending'),
+              ),
             ),
           );
       }
@@ -770,33 +937,49 @@ class _CloudHomeState extends State<CloudHome> {
       final companyId = (d['company'] as Map?)?['slug'] as String?;
       if (companyId != null)
         add(
-          ListTile(
-            title: const Text('Company ID'),
-            subtitle: Text('@' + companyId),
-            trailing: IconButton(
-              tooltip: 'Copy company ID',
-              icon: const Icon(Icons.copy),
-              onPressed: () async {
-                await Clipboard.setData(ClipboardData(text: companyId));
-                if (mounted)
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(content: Text('Company ID copied')),
-                  );
-              },
+          TrackListRow(
+            child: ListTile(
+              title: const Text('Company ID'),
+              subtitle: Text('@' + companyId),
+              trailing: IconButton(
+                tooltip: 'Copy company ID',
+                icon: const Icon(Icons.copy),
+                onPressed: () async {
+                  await Clipboard.setData(ClipboardData(text: companyId));
+                  if (mounted)
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(content: Text('Company ID copied')),
+                    );
+                },
+              ),
             ),
           ),
         );
+      add(const SizedBox(height: 12));
       add(
         action('Company settings', () => editCompany(d), icon: Icons.settings),
       );
     } else if (page == 'Audit') {
-      for (final a in rows(d, 'audit')) {
+      final entries = rows(d, 'audit');
+      if (entries.isEmpty) {
         add(
-          ListTile(
-            title: Text(
-              a['action'].toString() + ' · ' + a['entity'].toString(),
+          const TrackEmptyState(
+            title: 'No audit entries yet',
+            description: 'Workspace changes and actions will be logged here.',
+          ),
+        );
+      }
+      for (final a in entries) {
+        add(
+          TrackListRow(
+            child: ListTile(
+              title: Text(
+                a['action'].toString() + ' · ' + a['entity'].toString(),
+              ),
+              subtitle: Text(
+                a['at'].toString() + ' · ' + a['actor'].toString(),
+              ),
             ),
-            subtitle: Text(a['at'].toString() + ' · ' + a['actor'].toString()),
           ),
         );
       }
@@ -833,13 +1016,6 @@ class _CloudHomeState extends State<CloudHome> {
         ],
       ),
       actions: [
-        Builder(
-          builder: (c) => IconButton(
-            tooltip: 'Workspace menu',
-            onPressed: () => Scaffold.of(c).openDrawer(),
-            icon: const Icon(Icons.menu),
-          ),
-        ),
         IconButton(
           tooltip: 'Refresh',
           onPressed: refresh,
@@ -852,23 +1028,11 @@ class _CloudHomeState extends State<CloudHome> {
         ),
       ],
     ),
-    drawer: Drawer(
-      child: SafeArea(
-        child: ListView(
-          children: [
-            const ListTile(leading: BrandMark(), title: Text('TrackSwift')),
-            for (final p in available)
-              ListTile(
-                title: Text(p),
-                selected: page == p,
-                onTap: () {
-                  Navigator.pop(context);
-                  navigate(p);
-                },
-              ),
-          ],
-        ),
-      ),
+    drawer: TrackNavDrawer(
+      items: [for (final p in available) _drawerItem(p)],
+      selectedId: page,
+      subtitle: widget.member['role']?.toString(),
+      onSelect: navigate,
     ),
     body: SafeArea(
       child: Column(
@@ -955,16 +1119,28 @@ class _CloudHomeState extends State<CloudHome> {
                                 style: Theme.of(context).textTheme.titleMedium,
                               ),
                             ),
+                            if (pendingRequest == null && !busy)
+                              TextButton(
+                                onPressed: () => setState(() => cart.clear()),
+                                child: const Text('Clear'),
+                              ),
+                            const SizedBox(width: 8),
                             Flexible(
                               child: Text(
                                 money(total, d),
                                 textAlign: TextAlign.end,
                                 style: Theme.of(context).textTheme.headlineSmall
-                                    ?.copyWith(color: colors.primary),
+                                    ?.copyWith(
+                                      color: colors.primary,
+                                      fontFeatures: const [
+                                        FontFeature.tabularFigures(),
+                                      ],
+                                    ),
                               ),
                             ),
                           ],
                         ),
+                        const SizedBox(height: 8),
                         SegmentedButton<String>(
                           segments: const [
                             ButtonSegment(value: 'Cash', label: Text('Cash')),
@@ -976,6 +1152,7 @@ class _CloudHomeState extends State<CloudHome> {
                               ? null
                               : (v) => setState(() => payment = v.first),
                         ),
+                        const SizedBox(height: 10),
                         SizedBox(
                           width: double.infinity,
                           child: FilledButton(
@@ -1015,5 +1192,98 @@ class _CloudHomeState extends State<CloudHome> {
         ],
       ),
     ),
+    bottomNavigationBar: _primaryNav(),
   );
+
+  TrackMenuItem _drawerItem(String name) => switch (name) {
+    'Sell' => const TrackMenuItem(
+      id: 'Sell',
+      label: 'Sell',
+      icon: Icons.point_of_sale_outlined,
+      selectedIcon: Icons.point_of_sale,
+      group: 'Workspace',
+    ),
+    'Today' => const TrackMenuItem(
+      id: 'Today',
+      label: 'Today',
+      icon: Icons.today_outlined,
+      selectedIcon: Icons.today,
+      group: 'Workspace',
+    ),
+    'Expenses' => const TrackMenuItem(
+      id: 'Expenses',
+      label: 'Expenses',
+      icon: Icons.receipt_long_outlined,
+      selectedIcon: Icons.receipt_long,
+      group: 'Workspace',
+    ),
+    'Items' => const TrackMenuItem(
+      id: 'Items',
+      label: 'Items',
+      icon: Icons.inventory_2_outlined,
+      selectedIcon: Icons.inventory_2,
+      group: 'Operations',
+    ),
+    'Reports' => const TrackMenuItem(
+      id: 'Reports',
+      label: 'Reports',
+      icon: Icons.bar_chart_outlined,
+      selectedIcon: Icons.bar_chart,
+      group: 'Operations',
+    ),
+    'Close day' => const TrackMenuItem(
+      id: 'Close day',
+      label: 'Close day',
+      icon: Icons.fact_check_outlined,
+      selectedIcon: Icons.fact_check,
+      group: 'Operations',
+    ),
+    'Team' => const TrackMenuItem(
+      id: 'Team',
+      label: 'Team',
+      icon: Icons.group_outlined,
+      selectedIcon: Icons.group,
+      group: 'Admin',
+    ),
+    'Settings' => const TrackMenuItem(
+      id: 'Settings',
+      label: 'Settings',
+      icon: Icons.tune_outlined,
+      selectedIcon: Icons.tune,
+      group: 'Admin',
+    ),
+    _ => TrackMenuItem(
+      id: name,
+      label: name,
+      icon: Icons.history_outlined,
+      selectedIcon: Icons.history,
+      group: 'Admin',
+    ),
+  };
+
+  Widget? _primaryNav() {
+    const primary = ['Sell', 'Today', 'Expenses'];
+    final tabs = [
+      for (final name in primary)
+        if (available.contains(name)) name,
+    ];
+    if (tabs.length < 2) return null;
+    final selected = tabs.indexOf(page);
+    return NavigationBar(
+      selectedIndex: selected >= 0 ? selected : 0,
+      onDestinationSelected: (i) => navigate(tabs[i]),
+      destinations: [
+        for (final name in tabs)
+          NavigationDestination(
+            icon: Icon(switch (name) {
+              'Sell' => Icons.point_of_sale,
+              'Today' => Icons.today,
+              'Expenses' => Icons.receipt_long,
+              _ => Icons.circle,
+            }),
+            label: name,
+          ),
+      ],
+    );
+  }
 }

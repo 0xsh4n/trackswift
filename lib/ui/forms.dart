@@ -61,10 +61,7 @@ class _FieldsDialogState extends State<FieldsDialog> {
                     ? DropdownButtonFormField<String>(
                         initialValue: values[f.key],
                         isExpanded: true,
-                        decoration: InputDecoration(
-                          labelText: f.label,
-                          border: const OutlineInputBorder(),
-                        ),
+                        decoration: InputDecoration(labelText: f.label),
                         items: [
                           for (final o in f.options!)
                             DropdownMenuItem(
@@ -105,10 +102,7 @@ class _FieldsDialogState extends State<FieldsDialog> {
                                 LengthLimitingTextInputFormatter(12),
                               ]
                             : null,
-                        decoration: InputDecoration(
-                          labelText: f.label,
-                          border: const OutlineInputBorder(),
-                        ),
+                        decoration: InputDecoration(labelText: f.label),
                         onChanged: (v) => values[f.key] = v,
                       ),
               ),

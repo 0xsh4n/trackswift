@@ -4,7 +4,6 @@ import 'dart:convert';
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
-import 'package:fl_chart/fl_chart.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../data/ledger.dart';
@@ -14,6 +13,8 @@ import '../data/transfer.dart';
 import '../security/lock_controller.dart';
 import 'forms.dart';
 import 'brand_mark.dart';
+import 'track_reports.dart';
+import 'track_surfaces.dart';
 
 const titles = {
   '/sell': 'Sell',
@@ -108,14 +109,16 @@ class _LedgerPageState extends State<LedgerPage> {
           'SELECT e.*,c.name category_name FROM expenses e JOIN categories c ON c.id=e.category ORDER BY at DESC',
         );
       case '/reports':
-        final now = DateTime.parse('${today}T00:00:00Z');
         if (period != 'Custom' || from == null || to == null) {
-          from = period == 'Month'
-              ? isoDate(DateTime.utc(now.year, now.month, 1))
-              : period == 'Year'
-              ? '${now.year}-01-01'
-              : today;
-          to = today;
+          final p = switch (period) {
+            'Month' => ReportPeriod.month,
+            'Quarter' => ReportPeriod.quarter,
+            'Year' => ReportPeriod.year,
+            _ => ReportPeriod.day,
+          };
+          final range = computePeriodRange(p, today);
+          from = range.from;
+          to = range.to;
         }
         result['report'] = await makeReport(db, from!, to!);
       case '/close':
@@ -480,42 +483,73 @@ class _LedgerPageState extends State<LedgerPage> {
     title: Text(label),
     trailing: Text(
       rupees(value),
-      style: const TextStyle(fontWeight: FontWeight.bold),
+      style: const TextStyle(
+        fontWeight: FontWeight.bold,
+        fontFeatures: [FontFeature.tabularFigures()],
+      ),
     ),
   );
   void go(String path) => context.go(path);
   void menu() {
-    showModalBottomSheet<void>(
-      context: context,
-      builder: (c) => SafeArea(
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              for (final e in titles.entries.where(
-                (e) =>
-                    owner || ['/sell', '/today', '/expenses'].contains(e.key),
-              ))
-                ListTile(
-                  title: Text(e.value),
-                  trailing: const Icon(Icons.chevron_right),
-                  onTap: () {
-                    Navigator.pop(c);
-                    go(e.key);
-                  },
-                ),
-              if (owner)
-                ListTile(
-                  title: const Text('Close day'),
-                  onTap: () {
-                    Navigator.pop(c);
-                    go('/close');
-                  },
-                ),
-            ],
-          ),
-        ),
+    final items = <TrackMenuItem>[
+      const TrackMenuItem(
+        id: '/sell',
+        label: 'Sell',
+        icon: Icons.point_of_sale_outlined,
+        selectedIcon: Icons.point_of_sale,
+        group: 'Workspace',
       ),
+      const TrackMenuItem(
+        id: '/today',
+        label: 'Today',
+        icon: Icons.today_outlined,
+        selectedIcon: Icons.today,
+        group: 'Workspace',
+      ),
+      const TrackMenuItem(
+        id: '/expenses',
+        label: 'Expenses',
+        icon: Icons.receipt_long_outlined,
+        selectedIcon: Icons.receipt_long,
+        group: 'Workspace',
+      ),
+      if (owner) ...const [
+        TrackMenuItem(
+          id: '/items',
+          label: 'Items',
+          icon: Icons.inventory_2_outlined,
+          selectedIcon: Icons.inventory_2,
+          group: 'Operations',
+        ),
+        TrackMenuItem(
+          id: '/reports',
+          label: 'Reports',
+          icon: Icons.bar_chart_outlined,
+          selectedIcon: Icons.bar_chart,
+          group: 'Operations',
+        ),
+        TrackMenuItem(
+          id: '/close',
+          label: 'Close day',
+          icon: Icons.fact_check_outlined,
+          selectedIcon: Icons.fact_check,
+          group: 'Operations',
+        ),
+        TrackMenuItem(
+          id: '/settings',
+          label: 'Settings',
+          icon: Icons.tune_outlined,
+          selectedIcon: Icons.tune,
+          group: 'Operations',
+        ),
+      ],
+    ];
+    showTrackMenuSheet(
+      context: context,
+      items: items,
+      selectedId: widget.path,
+      badge: owner ? 'Owner' : 'Staff',
+      onSelect: go,
     );
   }
 
@@ -1067,39 +1101,102 @@ class _LedgerPageState extends State<LedgerPage> {
   }
 
   Future<void> exportReport(Report r, bool pdf) async {
+    final opts = await showReportExportSheet(
+      context,
+      initialPdf: pdf,
+      hasHours: true,
+      defaultTitle: 'TrackSwift | ${r.from} to ${r.to}',
+    );
+    if (opts == null || !mounted) return;
     final name = 'report-${r.from}-${r.to}';
-    if (pdf) {
-      await external(() => shareFiles({'$name.pdf': reportPdf(r.lines())}));
+    final header = opts.title.isEmpty
+        ? 'TrackSwift | ${r.from} to ${r.to}'
+        : opts.title;
+    if (opts.pdf) {
+      final lines = <String>[
+        header,
+        '${r.from} to ${r.to} · Cash basis',
+        if (opts.includePnl) ...[
+          '',
+          'Profit & Loss',
+          'Sales: ${rupees(r.sales)}',
+          'Expenses: ${rupees(r.expenses)}',
+          'Profit: ${rupees(r.profit)}',
+          'Gross profit: ${rupees(r.gross)}',
+          'Net margin: ${r.margin}',
+          'Previous period sales: ${rupees(r.previous)}',
+          'Month to date sales: ${rupees(r.monthSales)}',
+          'Previous month sales: ${rupees(r.previousMonth)}',
+          '',
+          'Sales by section',
+          for (final row in r.sections)
+            '${row['label']}: ${rupees(row['n'] as int)}',
+        ],
+        if (opts.includePayments) ...[
+          '',
+          'Payment split',
+          for (final row in r.payments)
+            '${row['label']}: ${rupees(row['n'] as int)}',
+        ],
+        if (opts.includeTopItems) ...[
+          '',
+          'Top items',
+          for (final row in r.top)
+            '${row['label']} x ${row['qty']}: ${rupees(row['n'] as int)}',
+        ],
+        if (opts.includeHours) ...[
+          '',
+          'Busiest hours (India time)',
+          for (final row in r.hours) '${row['label']}: ${row['qty']} sales',
+        ],
+        if (opts.includeDaily) ...[
+          '',
+          'Daily sales',
+          for (final row in r.daily)
+            '${row['label']}: ${rupees(row['n'] as int)}',
+        ],
+      ];
+      await external(() => shareFiles({'$name.pdf': reportPdf(lines)}));
     } else {
       await external(
         () => shareFiles({
           '$name.csv': utf8.encode(
             csvRows([
-              ['Report', r.from, r.to],
+              ['Report', header, r.from, r.to],
               ['Basis', 'Cash'],
-              ['Sales (paise)', r.sales],
-              ['Expenses (paise)', r.expenses],
-              ['Profit (paise)', r.profit],
-              ['Gross profit (paise)', r.gross],
-              ['Net margin', r.margin],
-              ['Previous sales (paise)', r.previous],
-              ['Selected month to date (paise)', r.monthSales],
-              ['Previous calendar month (paise)', r.previousMonth],
-              [],
-              ['Section', 'Sales (paise)'],
-              for (final row in r.sections) [row['label'], row['n']],
-              [],
-              ['Payment', 'Sales (paise)'],
-              for (final row in r.payments) [row['label'], row['n']],
-              [],
-              ['Item', 'Quantity', 'Sales (paise)'],
-              for (final row in r.top) [row['label'], row['qty'], row['n']],
-              [],
-              ['Hour', 'Sales count'],
-              for (final row in r.hours) [row['label'], row['qty']],
-              [],
-              ['Day', 'Sales (paise)'],
-              for (final row in r.daily) [row['label'], row['n']],
+              if (opts.includePnl) ...[
+                ['Sales (paise)', r.sales],
+                ['Expenses (paise)', r.expenses],
+                ['Profit (paise)', r.profit],
+                ['Gross profit (paise)', r.gross],
+                ['Net margin', r.margin],
+                ['Previous sales (paise)', r.previous],
+                ['Selected month to date (paise)', r.monthSales],
+                ['Previous calendar month (paise)', r.previousMonth],
+                [],
+                ['Section', 'Sales (paise)'],
+                for (final row in r.sections) [row['label'], row['n']],
+              ],
+              if (opts.includePayments) ...[
+                [],
+                ['Payment', 'Sales (paise)'],
+                for (final row in r.payments) [row['label'], row['n']],
+              ],
+              if (opts.includeTopItems) ...[
+                [],
+                ['Item', 'Quantity', 'Sales (paise)'],
+                for (final row in r.top) [row['label'], row['qty'], row['n']],
+              ],
+              if (opts.includeHours) ...[
+                [],
+                ['Hour', 'Sales count'],
+                for (final row in r.hours) [row['label'], row['qty']],
+              ],
+              if (opts.includeDaily) ...[
+                [],
+                ['Day', 'Sales (paise)'],
+                for (final row in r.daily) [row['label'], row['n']],
+              ],
             ]),
           ),
         }),
@@ -1109,20 +1206,18 @@ class _LedgerPageState extends State<LedgerPage> {
 
   Widget reportsPage(Map<String, dynamic> d) {
     final r = d['report'] as Report;
-    final daily = r.daily.length > 31
-        ? r.daily.sublist(r.daily.length - 31)
-        : r.daily;
-    final max = daily.fold<int>(
-      1,
-      (n, e) => (e['n'] as int) > n ? e['n'] as int : n,
-    );
+    final dailyPoints = [
+      for (final e in r.daily)
+        TrackDailyPoint(e['label'].toString(), e['n'] as int),
+    ];
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
         Wrap(
           spacing: 8,
+          runSpacing: 4,
           children: [
-            for (final p in ['Day', 'Month', 'Year', 'Custom'])
+            for (final p in ['Day', 'Month', 'Quarter', 'Year', 'Custom'])
               ChoiceChip(
                 label: Text(p),
                 selected: period == p,
@@ -1139,64 +1234,53 @@ class _LedgerPageState extends State<LedgerPage> {
         ),
         heading('${r.from} to ${r.to}'),
         const Text('Cash basis · India business dates'),
-        metric('Sales', r.sales),
-        metric('Expenses', r.expenses),
-        metric('Profit', r.profit),
-        metric('Gross profit', r.gross),
-        ListTile(title: const Text('Net margin'), trailing: Text(r.margin)),
+        TrackPnlCard(
+          salesMinor: r.sales,
+          expensesMinor: r.expenses,
+          grossMinor: r.gross,
+          formatMoney: rupees,
+        ),
+        const TrackSectionHeader('Daily sales'),
+        TrackSalesChart(points: dailyPoints, formatMoney: rupees),
+        const TrackSectionHeader('Period comparisons'),
         metric('Previous period sales', r.previous),
         metric('Selected month to date', r.monthSales),
         metric('Previous calendar month', r.previousMonth),
-        heading('Sales by section'),
+        const TrackSectionHeader('Sales by section'),
         for (final s in r.sections) metric(s['label'] as String, s['n'] as int),
-        heading('Payment split'),
-        for (final s in r.payments) metric(s['label'] as String, s['n'] as int),
-        heading('Top items'),
+        const TrackSectionHeader('Payment split'),
+        if (r.payments.isEmpty) const Text('No sales in this period.'),
+        for (final s in r.payments)
+          TrackShareRow(
+            label: s['label'] as String,
+            amountText: rupees(s['n'] as int),
+            share: r.sales <= 0 ? 0 : (s['n'] as int) / r.sales,
+          ),
+        const TrackSectionHeader('Top items'),
         if (r.top.isEmpty) const Text('No sales in this period.'),
         for (final s in r.top)
-          metric("${s['label']} × ${s['qty']}", s['n'] as int),
-        heading('Busiest hours'),
-        for (final s in r.hours)
-          ListTile(
-            title: Text("${s['label']}:00 IST"),
-            trailing: Text("${s['qty']} sales"),
+          TrackShareRow(
+            label: s['label'] as String,
+            subtitle: '${s['qty']} sold',
+            amountText: rupees(s['n'] as int),
+            share: r.sales <= 0 ? 0 : (s['n'] as int) / r.sales,
           ),
-        heading('Daily sales'),
-        if (daily.isEmpty) const Text('No sales in this period.'),
-        if (daily.isNotEmpty)
-          SizedBox(
-            height: 180,
-            child: BarChart(
-              BarChartData(
-                maxY: 1,
-                gridData: const FlGridData(show: false),
-                borderData: FlBorderData(show: false),
-                titlesData: const FlTitlesData(show: false),
-                barGroups: [
-                  for (var i = 0; i < daily.length; i++)
-                    BarChartGroupData(
-                      x: i,
-                      barRods: [
-                        BarChartRodData(
-                          toY: (daily[i]['n'] as int) / max,
-                          width: 8,
-                          color: Theme.of(context).colorScheme.primary,
-                        ),
-                      ],
-                    ),
-                ],
-              ),
+        const TrackSectionHeader('Busiest hours'),
+        for (final s in r.hours)
+          TrackListRow(
+            child: ListTile(
+              title: Text("${s['label']}:00 IST"),
+              trailing: Text("${s['qty']} sales"),
             ),
           ),
-        if (r.daily.length > 31)
-          const Text('Chart shows the last 31 days with sales.'),
+        const SizedBox(height: 16),
         button(
-          'Share PDF report',
+          'Export PDF report',
           () => run(() => exportReport(r, true)),
           icon: Icons.picture_as_pdf,
         ),
         button(
-          'Share CSV report',
+          'Export CSV report',
           () => run(() => exportReport(r, false)),
           icon: Icons.table_chart,
         ),

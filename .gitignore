@@ -55,5 +55,9 @@ android/key.properties
 # Private Dart symbols
 symbols/
 
+# OpenCode and Claude skill folders
+.claude/
+.opencode/
+
 # Local Flutter SDK
 /flutter/

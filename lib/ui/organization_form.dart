@@ -71,7 +71,7 @@ class _OrganizationFormState extends State<OrganizationForm> {
     final company = name.text.trim();
     setState(() {
       taken = false;
-      status = value.isEmpty ? '' : 'Checking availabilityâ€¦';
+      status = value.isEmpty ? '' : 'Checking availability…';
     });
     if (value.isEmpty) return;
     timer = Timer(const Duration(milliseconds: 450), () async {

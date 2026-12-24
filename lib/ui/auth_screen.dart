@@ -2,6 +2,7 @@
 import 'package:flutter/material.dart';
 
 import 'brand_mark.dart';
+import 'track_surfaces.dart';
 
 typedef EmailPasswordAction = Future<bool> Function(
   String email,
@@ -100,171 +101,154 @@ class _AuthScreenState extends State<AuthScreen> {
                       ),
                     ],
                   ),
-                  const SizedBox(height: 24),
-                  Align(
-                    alignment: Alignment.centerLeft,
-                    child: Container(
-                      width: 40,
-                      height: 3,
-                      color: colors.primary,
-                    ),
-                  ),
-                  const SizedBox(height: 32),
-                  Padding(
-                    padding: EdgeInsets.zero,
-                    child: Form(
-                      key: form,
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          Text(
-                            checking
-                                ? 'Check your inbox'
-                                : signingUp
-                                ? 'Create your account'
-                                : 'Sign in',
-                            style: Theme.of(context).textTheme.headlineMedium
-                                ?.copyWith(
-                                  fontWeight: FontWeight.w700,
-                                  letterSpacing: -0.8,
-                                ),
-                          ),
-                          const SizedBox(height: 8),
-                          Text(
-                            checking
-                                ? 'Open the verification link on this device to return to TrackSwift.'
-                                : signingUp
-                                ? 'Verify your email first. You can set up your organization next.'
-                                : 'Sign in to your company workspace.',
-                            style: Theme.of(context).textTheme.bodyMedium
-                                ?.copyWith(
-                                  color: colors.onSurfaceVariant,
-                                  height: 1.4,
-                                ),
-                          ),
-                          const SizedBox(height: 24),
-                          if (checking) ...[
-                            Text(
-                              email.text.trim(),
-                              style: const TextStyle(
+                  const SizedBox(height: 28),
+                  Form(
+                    key: form,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Text(
+                          checking
+                              ? 'Check your inbox'
+                              : signingUp
+                              ? 'Create your account'
+                              : 'Sign in',
+                          style: Theme.of(context).textTheme.headlineMedium
+                              ?.copyWith(
                                 fontWeight: FontWeight.w700,
+                                letterSpacing: -0.8,
+                              ),
+                        ),
+                        const SizedBox(height: 8),
+                        Text(
+                          checking
+                              ? 'Open the verification link on this device to return to TrackSwift.'
+                              : signingUp
+                              ? 'Verify your email first. You can set up your organization next.'
+                              : 'Sign in to your company workspace.',
+                          style: Theme.of(context).textTheme.bodyMedium
+                              ?.copyWith(
+                                color: colors.onSurfaceVariant,
+                                height: 1.4,
+                              ),
+                        ),
+                        const SizedBox(height: 24),
+                        if (checking) ...[
+                          Text(
+                            email.text.trim(),
+                            style: const TextStyle(fontWeight: FontWeight.w700),
+                          ),
+                          if (resent) ...[
+                            const SizedBox(height: 12),
+                            const Text(
+                              'If verification is still needed, a new link was requested.',
+                            ),
+                          ],
+                          const SizedBox(height: 16),
+                          FilledButton(
+                            onPressed: widget.busy
+                                ? null
+                                : () async {
+                                    final ok = await widget.onResend(
+                                      email.text.trim(),
+                                    );
+                                    if (mounted && ok)
+                                      setState(() => resent = true);
+                                  },
+                            child: const Text('Resend verification link'),
+                          ),
+                          TextButton(
+                            onPressed: widget.busy
+                                ? null
+                                : () => changeView(AuthView.signIn),
+                            child: const Text('Back to sign in'),
+                          ),
+                        ] else ...[
+                          TextFormField(
+                            controller: email,
+                            keyboardType: TextInputType.emailAddress,
+                            autofillHints: const [AutofillHints.email],
+                            decoration: const InputDecoration(
+                              labelText: 'Email address',
+                              prefixIcon: Icon(Icons.alternate_email),
+                            ),
+                            validator: (v) =>
+                                RegExp(r'^[^ @]+@[^ @]+\.[^ @]+$')
+                                    .hasMatch((v ?? '').trim())
+                                ? null
+                                : 'Enter a valid email address',
+                          ),
+                          const SizedBox(height: 16),
+                          TextFormField(
+                            controller: password,
+                            obscureText: !visible,
+                            autofillHints: signingUp
+                                ? const [AutofillHints.newPassword]
+                                : const [AutofillHints.password],
+                            decoration: InputDecoration(
+                              labelText: 'Password',
+                              prefixIcon: const Icon(Icons.lock_outline),
+                              suffixIcon: IconButton(
+                                tooltip: visible
+                                    ? 'Hide password'
+                                    : 'Show password',
+                                onPressed: () =>
+                                    setState(() => visible = !visible),
+                                icon: Icon(
+                                  visible
+                                      ? Icons.visibility_off_outlined
+                                      : Icons.visibility_outlined,
+                                ),
                               ),
                             ),
-                            if (resent) ...[
-                              const SizedBox(height: 12),
-                              const Text(
-                                'If verification is still needed, a new link was requested.',
+                            validator: (v) => (v ?? '').length >= 8
+                                ? null
+                                : 'Use at least 8 characters',
+                            onFieldSubmitted: (_) {
+                              if (!widget.busy) submit();
+                            },
+                          ),
+                          if (!signingUp)
+                            Align(
+                              alignment: Alignment.centerRight,
+                              child: TextButton(
+                                onPressed: widget.busy
+                                    ? null
+                                    : widget.onRecover,
+                                child: const Text('Forgot password?'),
                               ),
-                            ],
-                            const SizedBox(height: 16),
-                            FilledButton(
-                              onPressed: widget.busy
-                                  ? null
-                                  : () async {
-                                      final ok = await widget.onResend(
-                                        email.text.trim(),
-                                      );
-                                      if (mounted && ok)
-                                        setState(() => resent = true);
-                                    },
-                              child: const Text('Resend verification link'),
                             ),
-                            TextButton(
-                              onPressed: widget.busy
-                                  ? null
-                                  : () => changeView(AuthView.signIn),
-                              child: const Text('Back to sign in'),
+                          const SizedBox(height: 16),
+                          FilledButton(
+                            onPressed: widget.busy ? null : submit,
+                            child: Text(
+                              signingUp ? 'Create account' : 'Sign in',
                             ),
-                          ] else ...[
-                            TextFormField(
-                              controller: email,
-                              keyboardType: TextInputType.emailAddress,
-                              autofillHints: const [AutofillHints.email],
-                              decoration: const InputDecoration(
-                                labelText: 'Email address',
-                                prefixIcon: Icon(Icons.alternate_email),
-                              ),
-                              validator: (v) =>
-                                  RegExp(r'^[^ @]+@[^ @]+\.[^ @]+$')
-                                      .hasMatch((v ?? '').trim())
-                                  ? null
-                                  : 'Enter a valid email address',
-                            ),
-                            const SizedBox(height: 16),
-                            TextFormField(
-                              controller: password,
-                              obscureText: !visible,
-                              autofillHints: signingUp
-                                  ? const [AutofillHints.newPassword]
-                                  : const [AutofillHints.password],
-                              decoration: InputDecoration(
-                                labelText: 'Password',
-                                prefixIcon: const Icon(Icons.lock_outline),
-                                suffixIcon: IconButton(
-                                  tooltip: visible
-                                      ? 'Hide password'
-                                      : 'Show password',
-                                  onPressed: () =>
-                                      setState(() => visible = !visible),
-                                  icon: Icon(
-                                    visible
-                                        ? Icons.visibility_off_outlined
-                                        : Icons.visibility_outlined,
+                          ),
+                          TextButton(
+                            onPressed: widget.busy
+                                ? null
+                                : () => changeView(
+                                    signingUp
+                                        ? AuthView.signIn
+                                        : AuthView.signUp,
                                   ),
-                                ),
-                              ),
-                              validator: (v) => (v ?? '').length >= 8
-                                  ? null
-                                  : 'Use at least 8 characters',
-                              onFieldSubmitted: (_) {
-                                if (!widget.busy) submit();
-                              },
+                            child: Text(
+                              signingUp
+                                  ? 'Already have an account? Sign in'
+                                  : 'New to TrackSwift? Create an account',
                             ),
-                            if (!signingUp)
-                              Align(
-                                alignment: Alignment.centerRight,
-                                child: TextButton(
-                                  onPressed: widget.busy
-                                      ? null
-                                      : widget.onRecover,
-                                  child: const Text('Forgot password?'),
-                                ),
-                              ),
-                            const SizedBox(height: 16),
-                            FilledButton(
-                              onPressed: widget.busy ? null : submit,
-                              child: Text(
-                                signingUp ? 'Create account' : 'Sign in',
-                              ),
-                            ),
-                            TextButton(
-                              onPressed: widget.busy
-                                  ? null
-                                  : () => changeView(
-                                      signingUp
-                                          ? AuthView.signIn
-                                          : AuthView.signUp,
-                                    ),
-                              child: Text(
-                                signingUp
-                                    ? 'Already have an account? Sign in'
-                                    : 'New to TrackSwift? Create an account',
-                              ),
-                            ),
-                          ],
-                          if (widget.error != null) ...[
-                            const SizedBox(height: 12),
-                            Text(
-                              widget.error!,
-                              style: TextStyle(color: colors.error),
-                            ),
-                          ],
-                          if (widget.busy) ...[
-                            const SizedBox(height: 12),
-                            const LinearProgressIndicator(),
-                          ],
+                          ),
                         ],
-                      ),
+                        if (widget.error != null) ...[
+                          const SizedBox(height: 12),
+                          TrackErrorNotice(widget.error!),
+                        ],
+                        if (widget.busy) ...[
+                          const SizedBox(height: 12),
+                          const LinearProgressIndicator(),
+                        ],
+                      ],
                     ),
                   ),
                   TextButton(

@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import '../security/lock_controller.dart';
 import 'app_text.dart';
 import 'brand_mark.dart';
+import 'track_surfaces.dart';
 
 class LockScreen extends StatefulWidget {
   const LockScreen({super.key, required this.controller});
@@ -62,10 +63,7 @@ class _LockScreenState extends State<LockScreen> {
         FilteringTextInputFormatter.digitsOnly,
         LengthLimitingTextInputFormatter(12),
       ],
-      decoration: InputDecoration(
-        labelText: label,
-        border: const OutlineInputBorder(),
-      ),
+      decoration: InputDecoration(labelText: label),
       onSubmitted: (_) {
         if (index == (widget.controller.configured ? 0 : 3) &&
             !widget.controller.busy)
@@ -145,12 +143,7 @@ class _LockScreenState extends State<LockScreen> {
                   if (error != null || c.message != null)
                     Padding(
                       padding: const EdgeInsets.only(bottom: 12),
-                      child: Text(
-                        error ?? c.message!,
-                        style: TextStyle(
-                          color: Theme.of(context).colorScheme.error,
-                        ),
-                      ),
+                      child: TrackErrorNotice(error ?? c.message!),
                     ),
                   if (c.waitSeconds > 0)
                     Padding(
